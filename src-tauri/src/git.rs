@@ -44,6 +44,12 @@ pub fn git(root: &str, args: &[&str]) -> Result<Vec<u8>> {
     git_limit(root, args, MAX_OUTPUT)
 }
 fn git_limit(root: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
+    git_with_timeout(root, args, limit, Duration::from_secs(15))
+}
+pub fn git_network(root: &str, args: &[&str]) -> Result<Vec<u8>> {
+    git_with_timeout(root, args, MAX_OUTPUT, Duration::from_secs(120))
+}
+fn git_with_timeout(root: &str, args: &[&str], limit: usize, timeout: Duration) -> Result<Vec<u8>> {
     let _permit = GitPermit::acquire()?;
     let mut command = Command::new("/usr/bin/git");
     command
@@ -105,13 +111,16 @@ fn git_limit(root: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
         if status.is_some() && bytes.is_some() && error_bytes.is_some() {
             break;
         }
-        if start.elapsed() >= Duration::from_secs(15) {
+        if start.elapsed() >= timeout {
             unsafe {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
             let _ = child.wait();
             return Err(Error {
-                message: "Git non ha risposto entro 15 secondi. Riprova con Aggiorna.".into(),
+                message: format!(
+                    "Git non ha risposto entro {} secondi. Aggiorna lo stato prima di riprovare.",
+                    timeout.as_secs()
+                ),
                 code: None,
                 reason: Some("timeout"),
             });

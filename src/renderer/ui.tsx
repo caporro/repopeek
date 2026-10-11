@@ -20,10 +20,20 @@ export function Icon({
     | 'stage'
     | 'unstage'
     | 'commit'
-    | 'remote';
+    | 'remote'
+    | 'push'
+    | 'pull'
+    | 'stash';
   size?: number;
 }) {
   const paths = {
+    push: <path d="M12 16V3m0 0-5 5m5-5 5 5M4 15v6h16v-6" />,
+    pull: <path d="M12 3v13m0 0-5-5m5 5 5-5M4 15v6h16v-6" />,
+    stash: (
+      <>
+        <path d="M3 9h18v12H3ZM2 3h20v6H2ZM9 13h6" />
+      </>
+    ),
     remote: (
       <>
         <circle cx="12" cy="12" r="9" />

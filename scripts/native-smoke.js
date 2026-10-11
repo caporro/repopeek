@@ -62,6 +62,16 @@
         document.querySelector('.repository-center').getBoundingClientRect().width > 0 &&
         document.querySelector('.selection-panel').getBoundingClientRect().width > 0,
     );
+    const toolbar = document.querySelector('.git-toolbar');
+    const toolbarButton = (label) =>
+      [...toolbar.querySelectorAll('button')].find((button) => button.textContent.trim() === label);
+    check(
+      'Push Pull Stash sopra il grafo',
+      ['Push', 'Pull', 'Stash'].every((label) => toolbarButton(label)) &&
+        toolbar.getBoundingClientRect().bottom <=
+          document.querySelector('.history-graph').getBoundingClientRect().top &&
+        toolbarButton('Pull').disabled,
+    );
     check(
       'Monaco caricato su richiesta',
       !performance.getEntriesByType('resource').some((resource) => resource.name.includes('CodeDiff-')),
@@ -159,6 +169,54 @@
     check(
       'Diff storica indipendente dal working',
       diff.type === 'text' && diff.modified === 'export const value = 2;\n',
+    );
+    await wait(() => !toolbarButton('Stash').disabled, 'azioni Git disponibili');
+    toolbarButton('Stash').click();
+    await wait(() => document.querySelector('.stash-dialog #stash-message'), 'dialog stash');
+    setInput(document.querySelector('#stash-message'), 'Native UI stash');
+    const saveStash = [...document.querySelectorAll('.stash-dialog button')].find(
+      (button) => button.textContent.trim() === 'Salva stash',
+    );
+    await wait(() => !saveStash.disabled, 'salvataggio stash disponibile');
+    saveStash.click();
+    await wait(
+      () => !document.querySelector('.stash-dialog') && !toolbarButton('Pull').disabled,
+      'stash dalla UI',
+    );
+    check(
+      'Stash dalla UI pulisce il working tree',
+      (await api.getLocalStatus(first)).state === 'clean' && (await api.getStashes(first)).length === 1,
+    );
+    toolbarButton('Push').click();
+    await wait(
+      () => toolbar.querySelector('[role="status"]').textContent.includes('Push completato'),
+      'push dalla UI',
+    );
+    await wait(() => !toolbarButton('Pull').disabled, 'pull disponibile');
+    toolbarButton('Pull').click();
+    await wait(
+      () => toolbar.querySelector('[role="status"]').textContent.includes('Pull completato'),
+      'pull dalla UI',
+    );
+    check('Push e Pull dalla UI sul remoto temporaneo', !document.querySelector('.notice[role="alert"]'));
+    await wait(() => !toolbarButton('Stash').disabled, 'ripristino stash disponibile');
+    toolbarButton('Stash').click();
+    const restore = await wait(
+      () => document.querySelector('.stash-dialog [aria-label="Ripristina stash@{0}"]'),
+      'stash salvato',
+    );
+    await wait(() => !restore.disabled, 'ripristino disponibile');
+    restore.click();
+    await wait(
+      () => !document.querySelector('.stash-dialog') && !toolbarButton('Stash').disabled,
+      'ripristino dalla UI',
+    );
+    const restored = await api.getLocalStatus(first);
+    check(
+      'Ripristino stash conserva file e stash salvato',
+      restored.changes.some((change) => change.path === 'code.ts') &&
+        restored.changes.some((change) => change.path === 'new.txt') &&
+        (await api.getStashes(first)).length === 1,
     );
     const theme = document.querySelector('[aria-label="Tema"]');
     theme.value = 'light';

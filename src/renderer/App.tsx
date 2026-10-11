@@ -13,6 +13,9 @@ import type {
 } from '../shared/types';
 import { RepositorySidebar } from './RepositorySidebar';
 import { CommitGraph } from './CommitGraph';
+import { GitToolbar } from './GitToolbar';
+import type { GitOperation } from './GitToolbar';
+import { StashDialog } from './StashDialog';
 import { RepositoryDetail } from './RepositoryDetail';
 import type { CommitDraft } from './RepositoryDetail';
 const CodeDiff = lazy(() => import('./CodeDiff').then((module) => ({ default: module.CodeDiff })));
@@ -42,6 +45,9 @@ export function App() {
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [gitOperation, setGitOperation] = useState<{ path: string; kind: GitOperation }>();
+  const [gitMessage, setGitMessage] = useState<{ path: string; text: string }>();
+  const [stashPath, setStashPath] = useState<string>();
   const [pendingMoves, setPendingMoves] = useState<PendingMove[]>([]);
   const [error, setError] = useState('');
   const [rename, setRename] = useState<{ repository: Repository; name: string }>();
@@ -122,7 +128,7 @@ export function App() {
     }
   }, []);
   const mutate = useCallback(
-    async (action: () => Promise<unknown>) => {
+    async (action: () => Promise<unknown>, refreshOnError = false) => {
       if (mutationBusy.current) return false;
       mutationBusy.current = true;
       moveRevision.current++;
@@ -134,6 +140,7 @@ export function App() {
         await refresh();
         return true;
       } catch (error) {
+        if (refreshOnError) await refresh();
         setError(errorMessage(error));
         return false;
       } finally {
@@ -289,6 +296,7 @@ export function App() {
     if (path === currentPath) return;
     setActiveRepository(path);
     setDetail(undefined);
+    setStashPath(undefined);
     setError('');
     void window.repopeek
       .savePreferences({ selectedRepository: path })
@@ -367,6 +375,28 @@ export function App() {
       setDrafts((old) => ({ ...old, [path]: emptyDraft }));
       setDetail((old) => (old?.path === path ? undefined : old));
       setSources((old) => ({ ...old, [path]: undefined }));
+    }
+  };
+  const runGitOperation = async (path: string, kind: GitOperation, action: () => Promise<void>) => {
+    if (mutationBusy.current || refreshBusy.current || pendingMovesRef.current.length) return false;
+    setGitOperation({ path, kind });
+    setGitMessage(undefined);
+    try {
+      const success = await mutate(action, true);
+      if (success) {
+        setDetail((old) => (old?.path === path ? undefined : old));
+        setSources((old) => ({ ...old, [path]: undefined }));
+        const messages: Record<GitOperation, string> = {
+          push: 'Push completato.',
+          pull: 'Pull completato.',
+          stash: 'Stash salvato.',
+          restore: 'Stash ripristinato.',
+        };
+        setGitMessage({ path, text: messages[kind] });
+      }
+      return success;
+    } finally {
+      setGitOperation(undefined);
     }
   };
   const back = () => {
@@ -491,6 +521,28 @@ export function App() {
           {current && (
             <>
               <div className="repository-center">
+                <GitToolbar
+                  status={current}
+                  busy={mutating || refreshing || pendingMoves.length > 0}
+                  operation={
+                    gitOperation && gitOperation.path === currentPath ? gitOperation.kind : undefined
+                  }
+                  message={gitMessage && gitMessage.path === currentPath ? gitMessage.text : undefined}
+                  onPush={() =>
+                    void runGitOperation(current.repository.path, 'push', () =>
+                      window.repopeek.push(current.repository.path),
+                    )
+                  }
+                  onPull={() =>
+                    void runGitOperation(current.repository.path, 'pull', () =>
+                      window.repopeek.pull(current.repository.path),
+                    )
+                  }
+                  onStash={() => {
+                    setError('');
+                    setStashPath(current.repository.path);
+                  }}
+                />
                 <div className="graph-container" hidden={!!visibleDetail}>
                   <CommitGraph
                     key={current.repository.path}
@@ -589,6 +641,29 @@ export function App() {
               : ''}
         </span>
       </footer>
+      {stashPath && state?.statuses.find((status) => status.repository.path === stashPath) && (
+        <StashDialog
+          key={stashPath}
+          status={state.statuses.find((status) => status.repository.path === stashPath)!}
+          refreshedAt={state.refreshedAt}
+          busy={mutating || refreshing || pendingMoves.length > 0}
+          error={error}
+          onSave={(message, includeUntracked) =>
+            runGitOperation(stashPath, 'stash', () =>
+              window.repopeek.stash(stashPath, message, includeUntracked),
+            )
+          }
+          onRestore={(hash) =>
+            runGitOperation(stashPath, 'restore', () => window.repopeek.restoreStash(stashPath, hash))
+          }
+          onClose={() => {
+            setStashPath(undefined);
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLButtonElement>('.git-toolbar [aria-haspopup="dialog"]')?.focus(),
+            );
+          }}
+        />
+      )}
       {rename && (
         <div className="modal-backdrop">
           <form

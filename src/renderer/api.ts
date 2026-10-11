@@ -29,6 +29,11 @@ export const api: RepoPeekAPI = {
   unstageAll: (path) => invoke('unstage_all', { path }),
   getLocalStatus: (path) => invoke('get_local_status', { path }),
   commit: (path, message) => invoke('commit', { path, message }),
+  push: (path) => invoke('push', { path }),
+  pull: (path) => invoke('pull', { path }),
+  getStashes: (path) => invoke('get_stashes', { path }),
+  stash: (path, message, includeUntracked) => invoke('stash', { path, message, includeUntracked }),
+  restoreStash: (path, hash) => invoke('restore_stash', { path, hash }),
   onRefresh: (callback) => subscribe('repopeek:refresh-requested', callback),
   onAddRepositories: (callback) => subscribe('repopeek:add-requested', callback),
 };

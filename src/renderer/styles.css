@@ -1666,6 +1666,136 @@ kbd {
   border-right: 1px solid var(--border);
   overflow: hidden;
 }
+.repository-center > .graph-container,
+.repository-center > .workspace-diff {
+  flex: 1;
+  height: auto;
+}
+.git-toolbar {
+  min-height: 44px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.git-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.git-operation-status {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--muted);
+}
+.git-operation-status .spinner {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.stash-dialog {
+  width: min(560px, calc(100vw - 40px));
+  max-height: calc(100vh - 70px);
+  overflow: auto;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.stash-dialog header,
+.stash-dialog h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.stash-dialog header {
+  justify-content: space-between;
+}
+.stash-dialog h2 {
+  font-size: 16px;
+}
+.stash-dialog header button {
+  font-size: 20px;
+}
+.stash-dialog p {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 10px 0 16px;
+}
+.stash-dialog form {
+  display: grid;
+  gap: 10px;
+}
+.stash-dialog label,
+.stash-dialog h3 {
+  font-size: 12px;
+}
+.stash-dialog input:not([type='checkbox']) {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.stash-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.stash-dialog form .primary-button {
+  justify-self: end;
+}
+.stash-dialog .stash-error {
+  color: var(--red);
+  white-space: pre-wrap;
+}
+.stash-saved {
+  border-top: 1px solid var(--border);
+  padding-top: 17px;
+  margin-top: 18px;
+}
+.stash-entry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-top: 1px solid var(--border);
+}
+.stash-entry > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.stash-entry span {
+  font-size: 10px;
+  color: var(--muted);
+}
+.stash-entry strong {
+  font-size: 11px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stash-entry button {
+  font-size: 11px;
+  flex-shrink: 0;
+}
 .graph-container[hidden] {
   display: none;
 }

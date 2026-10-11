@@ -177,6 +177,39 @@ fn theme(value: &str) -> Option<Theme> {
         _ => None,
     }
 }
+
+#[tauri::command]
+async fn push(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
+    action(state, move |s| s.push(&path)).await
+}
+#[tauri::command]
+async fn pull(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
+    action(state, move |s| s.pull(&path)).await
+}
+#[tauri::command]
+async fn get_stashes(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<Vec<StashEntry>, String> {
+    read_action(state, move |s| s.stashes(&path)).await
+}
+#[tauri::command]
+async fn stash(
+    state: State<'_, Shared>,
+    path: String,
+    message: String,
+    include_untracked: bool,
+) -> std::result::Result<(), String> {
+    action(state, move |s| s.stash(&path, &message, include_untracked)).await
+}
+#[tauri::command]
+async fn restore_stash(
+    state: State<'_, Shared>,
+    path: String,
+    hash: String,
+) -> std::result::Result<(), String> {
+    action(state, move |s| s.restore_stash(&path, &hash)).await
+}
 fn create_window(app: &AppHandle) -> tauri::Result<()> {
     let builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
         .on_navigation(|url| {
@@ -301,6 +334,11 @@ pub fn run() {
         unstage,
         stage_all,
         unstage_all,
+        push,
+        pull,
+        get_stashes,
+        stash,
+        restore_stash,
         commit
     ]);
     #[cfg(feature = "smoke")]
@@ -319,6 +357,11 @@ pub fn run() {
         unstage,
         stage_all,
         unstage_all,
+        push,
+        pull,
+        get_stashes,
+        stash,
+        restore_stash,
         commit,
         smoke_complete
     ]);

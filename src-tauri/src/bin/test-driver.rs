@@ -105,6 +105,27 @@ fn execute(request: Value) -> Result<Value> {
                 }
                 "diff" => Ok(json!(s.diff(string(2)?, string(3)?)?)),
                 "commitDiff" => Ok(json!(s.commit_diff(string(2)?, string(3)?, string(4)?)?)),
+                "push" => {
+                    s.push(string(2)?)?;
+                    Ok(Value::Null)
+                }
+                "pull" => {
+                    s.pull(string(2)?)?;
+                    Ok(Value::Null)
+                }
+                "stashes" => Ok(json!(s.stashes(string(2)?)?)),
+                "stash" => {
+                    let include = args
+                        .get(4)
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| Error::new("Opzione stash non valida."))?;
+                    s.stash(string(2)?, string(3)?, include)?;
+                    Ok(Value::Null)
+                }
+                "restoreStash" => {
+                    s.restore_stash(string(2)?, string(3)?)?;
+                    Ok(Value::Null)
+                }
                 _ => Err(Error::new("Metodo sconosciuto.")),
             })?
         }

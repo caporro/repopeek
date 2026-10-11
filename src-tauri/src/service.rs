@@ -2,6 +2,7 @@ use crate::{
     error::{Error, Result},
     git, history,
     models::*,
+    operations,
     settings::SettingsStore,
 };
 use serde::Deserialize;
@@ -179,6 +180,21 @@ impl Service {
             return Err(Error::new("Commit o file non valido."));
         }
         Ok(history::get_commit_diff(&self.repository(path)?, hash, key))
+    }
+    pub fn push(&self, path: &str) -> Result<()> {
+        operations::push(&self.repository(path)?)
+    }
+    pub fn pull(&self, path: &str) -> Result<()> {
+        operations::pull(&self.repository(path)?)
+    }
+    pub fn stashes(&self, path: &str) -> Result<Vec<StashEntry>> {
+        operations::stashes(&self.repository(path)?)
+    }
+    pub fn stash(&self, path: &str, message: &str, include_untracked: bool) -> Result<()> {
+        operations::stash(&self.repository(path)?, message, include_untracked)
+    }
+    pub fn restore_stash(&self, path: &str, hash: &str) -> Result<()> {
+        operations::restore_stash(&self.repository(path)?, hash)
     }
 }
 fn validate_key(key: &str) -> Result<()> {

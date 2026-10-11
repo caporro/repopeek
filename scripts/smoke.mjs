@@ -28,6 +28,7 @@ const first = path.join(root, 'native-demo'),
   second = path.join(root, 'second-demo');
 const profile = path.join(root, 'profile'),
   report = path.join(root, 'report.json');
+const remote = path.join(root, 'remote.git');
 let child;
 async function git(directory, ...args) {
   return (
@@ -61,6 +62,10 @@ try {
     await git(repo, 'commit', '-m', 'Initial');
   }
   for (let i = 0; i < 23; i++) await git(first, 'commit', '--allow-empty', '-m', 'History ' + i);
+  await mkdir(remote);
+  await git(remote, 'init', '--bare', '-b', 'main');
+  await git(first, 'remote', 'add', 'origin', remote);
+  await git(first, 'push', '-u', 'origin', 'main');
   await git(first, 'tag', 'v1.0');
   await writeFile(path.join(first, 'code.ts'), 'export const value = 2;\n');
   await git(first, 'add', 'code.ts');

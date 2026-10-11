@@ -97,6 +97,11 @@ export interface AddResult {
   rejected: { path: string; message: string }[];
 }
 export type ChangeTarget = { path: string; kind: 'file' | 'directory' };
+export interface StashEntry {
+  hash: string;
+  reference: string;
+  subject: string;
+}
 export interface RepoPeekAPI {
   refresh(): Promise<AppState>;
   addRepositories(): Promise<AddResult>;
@@ -113,6 +118,11 @@ export interface RepoPeekAPI {
   unstageAll(path: string): Promise<RepositoryStatus>;
   getLocalStatus(path: string): Promise<RepositoryStatus>;
   commit(path: string, message: string): Promise<void>;
+  push(path: string): Promise<void>;
+  pull(path: string): Promise<void>;
+  getStashes(path: string): Promise<StashEntry[]>;
+  stash(path: string, message: string, includeUntracked: boolean): Promise<void>;
+  restoreStash(path: string, hash: string): Promise<void>;
   onRefresh(callback: () => void): () => void;
   onAddRepositories(callback: () => void): () => void;
 }
