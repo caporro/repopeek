@@ -16,7 +16,7 @@ export function Icon({
     | 'tag'
     | 'up'
     | 'down'
-    | 'grip'
+    | 'more'
     | 'stage'
     | 'unstage'
     | 'commit'
@@ -48,11 +48,7 @@ export function Icon({
     ),
     up: <path d="m6 14 6-6 6 6" />,
     down: <path d="m6 10 6 6 6-6" />,
-    grip: (
-      <>
-        <path d="M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01" strokeWidth="3" />
-      </>
-    ),
+    more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
     stage: <path d="M12 3v12m0 0 5-5m-5 5-5-5M5 20h14" />,
     unstage: <path d="M12 21V9m0 0 5 5m-5-5-5 5M5 4h14" />,
     commit: (

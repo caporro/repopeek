@@ -61,7 +61,12 @@ try {
     await git(repo, 'add', '.');
     await git(repo, 'commit', '-m', 'Initial');
   }
-  for (let i = 0; i < 23; i++) await git(first, 'commit', '--allow-empty', '-m', 'History ' + i);
+  for (let i = 0; i < 64; i++) await git(first, 'commit', '--allow-empty', '-m', 'History ' + i);
+  await git(first, 'branch', 'feature/preview');
+  await git(first, 'switch', '-c', 'feature/incompatible');
+  await writeFile(path.join(first, 'code.ts'), 'export const value = 99;\n');
+  await git(first, 'commit', '-am', 'Incompatible change');
+  await git(first, 'switch', 'main');
   await mkdir(remote);
   await git(remote, 'init', '--bare', '-b', 'main');
   await git(first, 'remote', 'add', 'origin', remote);

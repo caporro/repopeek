@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, MouseEvent } from 'react';
 import type { CommitSummary, HistoryCursor, HistoryPage, RepositoryOverview } from '../shared/types';
 import { buildCommitGraph } from '../shared/commit-graph';
 import type { GraphRow } from '../shared/commit-graph';
@@ -8,16 +8,23 @@ import { FileCounters, Icon } from './ui';
 
 const colors = ['#25a8bd', '#5d8cf0', '#be67db', '#e3a452', '#dc6b92', '#53b799', '#aa87e8'];
 const ROW_HEIGHT = 28;
+const INITIAL_COMMIT_COUNT = 40;
 const laneX = (column: number) => 18 + column * 22;
 
 export function CommitRefs({
   commit,
   head,
   all = false,
+  currentBranch,
+  switchingDisabled,
+  onSwitchBranch,
 }: {
   commit: CommitSummary;
   head?: string;
   all?: boolean;
+  currentBranch?: string;
+  switchingDisabled?: boolean;
+  onSwitchBranch?: (name: string) => void;
 }) {
   const refs = [
     ...commit.branches.map((name) => ({ name, type: 'branch' as const })),
@@ -25,22 +32,38 @@ export function CommitRefs({
     ...commit.remoteBranches.map((name) => ({ name, type: 'remote' as const })),
   ];
   return (
-    <span className={`graph-refs ${all ? 'all-refs' : ''}`} title={refs.map((ref) => ref.name).join('\n')}>
+    <span className={`graph-refs ${all ? 'all-refs' : refs.length > 1 ? 'expandable-refs' : ''}`}>
       {head === commit.hash && (
         <span className="head-badge" title="HEAD">
           ●
         </span>
       )}
-      {(all ? refs : refs.slice(0, 1)).map((ref) => (
-        <span
-          className={`ref-badge ${ref.type}`}
-          key={`${ref.type}:${ref.name}`}
-          title={`${ref.type === 'remote' ? 'Branch remoto' : ref.type === 'tag' ? 'Tag' : 'Branch locale'} ${ref.name}`}
-        >
-          <Icon name={ref.type === 'tag' ? 'tag' : ref.type === 'remote' ? 'remote' : 'branch'} size={12} />
-          <span>{ref.name}</span>
-        </span>
-      ))}
+      {refs.map((ref, index) => {
+        const switchable = ref.type === 'branch' && onSwitchBranch && ref.name !== currentBranch;
+        const Badge = switchable ? 'button' : 'span';
+        return (
+          <Badge
+            className={`ref-badge ${ref.type}${!all && index > 0 ? ' additional-ref' : ''}`}
+            key={`${ref.type}:${ref.name}`}
+            title={
+              switchable
+                ? `Passa al branch ${ref.name}`
+                : `${ref.type === 'remote' ? 'Branch remoto' : ref.type === 'tag' ? 'Tag' : 'Branch locale'} ${ref.name}`
+            }
+            {...(switchable && {
+              'aria-label': `Passa al branch ${ref.name}`,
+              disabled: switchingDisabled,
+              onClick: (event: MouseEvent) => {
+                event.stopPropagation();
+                onSwitchBranch(ref.name);
+              },
+            })}
+          >
+            <Icon name={ref.type === 'tag' ? 'tag' : ref.type === 'remote' ? 'remote' : 'branch'} size={12} />
+            <span>{ref.name}</span>
+          </Badge>
+        );
+      })}
       {!all && refs.length > 1 && <span className="ref-more">+{refs.length - 1}</span>}
     </span>
   );
@@ -82,15 +105,21 @@ function GraphNode({ row, width, pending }: { row: GraphRow; width: number; pend
 export function CommitGraph({
   status,
   refreshedAt,
+  visible,
+  switchingDisabled,
   selected,
   onSelect,
   onLocal,
+  onSwitchBranch,
 }: {
   status: RepositoryOverview;
   refreshedAt: string;
+  visible: boolean;
+  switchingDisabled: boolean;
   selected?: CommitSummary;
   onSelect: (commit: CommitSummary) => void;
   onLocal: () => void;
+  onSwitchBranch: (name: string) => void;
 }) {
   const [page, setPage] = useState<HistoryPage>();
   const [loading, setLoading] = useState(false);
@@ -99,6 +128,7 @@ export function CommitGraph({
   const busy = useRef(false);
   const currentPage = useRef<HistoryPage | undefined>(undefined);
   const scroll = useRef<HTMLDivElement>(null);
+  const loadMore = useRef<HTMLButtonElement>(null);
   const load = useCallback(
     async (cursor?: HistoryCursor) => {
       if (cursor && busy.current) return;
@@ -113,7 +143,8 @@ export function CommitGraph({
           result = { ...result, commits: [...(currentPage.current?.commits ?? []), ...result.commits] };
         else {
           // Refresh the visible history without dropping already loaded pages or its scroll position.
-          while (result.nextCursor && result.commits.length < previousCount && id === request.current) {
+          const targetCount = Math.max(INITIAL_COMMIT_COUNT, previousCount);
+          while (result.nextCursor && result.commits.length < targetCount && id === request.current) {
             const next = await window.repopeek.getHistory(status.repository.path, result.nextCursor);
             result = { ...next, commits: [...result.commits, ...next.commits] };
           }
@@ -138,17 +169,35 @@ export function CommitGraph({
     },
     [status.repository.path],
   );
+  const available = status.state !== 'unavailable';
   useEffect(() => {
-    if (status.state !== 'unavailable') void load();
+    if (available) void load();
     return () => {
       request.current++;
       busy.current = false;
     };
-  }, [load, refreshedAt, status.state === 'unavailable']);
+  }, [load, refreshedAt, available]);
+  const nextCursor = page?.nextCursor;
+  useEffect(() => {
+    const root = scroll.current;
+    const target = loadMore.current;
+    if (!visible || !available || loading || error || !root || !target || !nextCursor) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting && currentPage.current?.nextCursor === nextCursor) void load(nextCursor);
+      },
+      { root, rootMargin: '0px 0px 120px 0px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [available, visible, load, loading, error, nextCursor]);
 
   const pending = status.state === 'dirty';
-  const commits = status.state === 'unavailable' ? [] : (page?.commits ?? []);
+  const commits = available ? (page?.commits ?? []) : [];
   const head = status.head ?? page?.head;
+  const branches = page?.branches ?? [];
+  const switchDisabled =
+    switchingDisabled || !available || status.changes.some((change) => change.kind === 'conflict');
   const graph = useMemo(
     () => buildCommitGraph([...(pending ? [{ hash: 'wip', parents: head ? [head] : [] }] : []), ...commits]),
     [commits, pending, head],
@@ -162,27 +211,29 @@ export function CommitGraph({
     <section className="history-graph" aria-label="Grafo dei commit">
       <header className="repository-heading">
         <strong>{status.repository.name || status.repository.path.split('/').pop()}</strong>
-        <span>
+        <label className="branch-picker">
           <Icon name="branch" size={13} />
-          {status.branch || 'Non disponibile'}
-        </span>
+          <select
+            aria-label="Cambia branch"
+            title={status.branch || 'Branch non disponibile'}
+            value={status.branch}
+            disabled={switchDisabled || !branches.some((branch) => branch !== status.branch)}
+            onChange={(event) => onSwitchBranch(event.target.value)}
+          >
+            {!branches.includes(status.branch) && (
+              <option value={status.branch} disabled>
+                {status.branch || 'Non disponibile'}
+              </option>
+            )}
+            {branches.map((branch) => (
+              <option key={branch} value={branch}>
+                {branch}
+              </option>
+            ))}
+          </select>
+        </label>
       </header>
-      <div
-        className="graph-scroll"
-        ref={scroll}
-        aria-busy={loading}
-        onScroll={() => {
-          const node = scroll.current;
-          if (
-            node &&
-            node.scrollHeight - node.scrollTop - node.clientHeight < 160 &&
-            page?.nextCursor &&
-            !loading &&
-            !error
-          )
-            void load(page.nextCursor);
-        }}
-      >
+      <div className="graph-scroll" ref={scroll} aria-busy={loading}>
         <div className="graph-table" style={tableStyle}>
           <div className="graph-columns">
             <span>BRANCH / TAG</span>
@@ -194,13 +245,9 @@ export function CommitGraph({
             const commit = isPending ? undefined : commits[index - (pending ? 1 : 0)];
             const isSelected = isPending ? !selected : selected?.hash === commit?.hash;
             return (
-              <button
+              <div
                 key={row.hash}
                 className={`graph-row ${isSelected ? 'selected' : ''} ${isPending ? 'wip-row' : ''}`}
-                aria-label={
-                  isPending ? 'Commit da fare' : `Commit ${commit!.subject} ${commit!.hash.slice(0, 7)}`
-                }
-                aria-pressed={isSelected}
                 style={{ '--lane-color': colors[row.color % colors.length] } as CSSProperties}
                 title={
                   isPending
@@ -209,12 +256,26 @@ export function CommitGraph({
                 }
                 onClick={() => (isPending ? onLocal() : onSelect(commit!))}
               >
+                <button
+                  className="graph-row-select"
+                  tabIndex={0}
+                  aria-label={
+                    isPending ? 'Commit da fare' : `Commit ${commit!.subject} ${commit!.hash.slice(0, 7)}`
+                  }
+                  aria-pressed={isSelected}
+                />
                 {isPending ? (
                   <span className="graph-refs">
                     <span className="ref-badge branch">{status.branch}</span>
                   </span>
                 ) : (
-                  <CommitRefs commit={commit!} head={head} />
+                  <CommitRefs
+                    commit={commit!}
+                    head={head}
+                    currentBranch={status.branch}
+                    switchingDisabled={switchDisabled}
+                    onSwitchBranch={onSwitchBranch}
+                  />
                 )}
                 <GraphNode row={row} width={width} pending={isPending} />
                 <span className="graph-message">
@@ -230,7 +291,7 @@ export function CommitGraph({
                   {!isPending && <span className="graph-hash">{commit!.hash.slice(0, 7)}</span>}
                   <FileCounters counts={isPending ? summarizeChanges(status.changes) : commit!.files} />
                 </span>
-              </button>
+              </div>
             );
           })}
         </div>
@@ -254,11 +315,12 @@ export function CommitGraph({
             </button>
           </div>
         )}
-        {!error && page?.nextCursor && (
+        {available && !error && nextCursor && (
           <button
+            ref={loadMore}
             className="load-history text-button"
             disabled={loading}
-            onClick={() => void load(page.nextCursor)}
+            onClick={() => void load(nextCursor)}
           >
             Carica altri commit
           </button>

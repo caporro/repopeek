@@ -31,6 +31,7 @@ export const api: RepoPeekAPI = {
   commit: (path, message) => invoke('commit', { path, message }),
   push: (path) => invoke('push', { path }),
   pull: (path) => invoke('pull', { path }),
+  switchBranch: (path, branch) => invoke('switch_branch', { path, branch }),
   getStashes: (path) => invoke('get_stashes', { path }),
   stash: (path, message, includeUntracked) => invoke('stash', { path, message, includeUntracked }),
   restoreStash: (path, hash) => invoke('restore_stash', { path, hash }),

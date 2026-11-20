@@ -152,6 +152,7 @@ pub struct HistoryCursor {
 #[serde(rename_all = "camelCase")]
 pub struct HistoryPage {
     pub commits: Vec<CommitSummary>,
+    pub branches: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

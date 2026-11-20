@@ -65,6 +65,7 @@ export interface HistoryCursor {
 }
 export interface HistoryPage {
   commits: CommitSummary[];
+  branches: string[];
   head?: string;
   nextCursor?: HistoryCursor;
 }
@@ -120,6 +121,7 @@ export interface RepoPeekAPI {
   commit(path: string, message: string): Promise<void>;
   push(path: string): Promise<void>;
   pull(path: string): Promise<void>;
+  switchBranch(path: string, branch: string): Promise<void>;
   getStashes(path: string): Promise<StashEntry[]>;
   stash(path: string, message: string, includeUntracked: boolean): Promise<void>;
   restoreStash(path: string, hash: string): Promise<void>;

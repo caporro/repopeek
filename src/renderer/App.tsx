@@ -391,6 +391,7 @@ export function App() {
           pull: 'Pull completato.',
           stash: 'Stash salvato.',
           restore: 'Stash ripristinato.',
+          switch: 'Branch cambiato.',
         };
         setGitMessage({ path, text: messages[kind] });
       }
@@ -434,7 +435,7 @@ export function App() {
       requestAnimationFrame(() => {
         const target =
           focused instanceof HTMLButtonElement && focused.disabled
-            ? focused.closest('.repo-strip')?.querySelector<HTMLElement>('.reorder-handle')
+            ? focused.closest('.repo-strip')?.querySelector<HTMLElement>('.repo-menu-trigger')
             : focused;
         if (target?.isConnected) target.focus({ preventScroll: true });
       });
@@ -548,9 +549,16 @@ export function App() {
                     key={current.repository.path}
                     status={current}
                     refreshedAt={state.refreshedAt}
+                    visible={!visibleDetail}
+                    switchingDisabled={mutating || refreshing || pendingMoves.length > 0}
                     selected={source}
                     onSelect={selectSource}
                     onLocal={() => selectSource()}
+                    onSwitchBranch={(branch) =>
+                      void runGitOperation(current.repository.path, 'switch', () =>
+                        window.repopeek.switchBranch(current.repository.path, branch),
+                      )
+                    }
                   />
                 </div>
                 {visibleDetail && (

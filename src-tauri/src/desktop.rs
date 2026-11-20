@@ -187,6 +187,14 @@ async fn pull(state: State<'_, Shared>, path: String) -> std::result::Result<(),
     action(state, move |s| s.pull(&path)).await
 }
 #[tauri::command]
+async fn switch_branch(
+    state: State<'_, Shared>,
+    path: String,
+    branch: String,
+) -> std::result::Result<(), String> {
+    action(state, move |s| s.switch_branch(&path, &branch)).await
+}
+#[tauri::command]
 async fn get_stashes(
     state: State<'_, Shared>,
     path: String,
@@ -336,6 +344,7 @@ pub fn run() {
         unstage_all,
         push,
         pull,
+        switch_branch,
         get_stashes,
         stash,
         restore_stash,
@@ -359,6 +368,7 @@ pub fn run() {
         unstage_all,
         push,
         pull,
+        switch_branch,
         get_stashes,
         stash,
         restore_stash,

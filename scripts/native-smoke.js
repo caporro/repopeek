@@ -62,6 +62,13 @@
         document.querySelector('.repository-center').getBoundingClientRect().width > 0 &&
         document.querySelector('.selection-panel').getBoundingClientRect().width > 0,
     );
+    const card = document.querySelector('.repo-strip.selected');
+    check(
+      'Sidebar compatta con azioni nel menu',
+      !document.querySelector('.sidebar-heading, .repo-actions') &&
+        card.getBoundingClientRect().height < 90 &&
+        !card.querySelector('.repo-menu-panel'),
+    );
     const toolbar = document.querySelector('.git-toolbar');
     const toolbarButton = (label) =>
       [...toolbar.querySelectorAll('button')].find((button) => button.textContent.trim() === label);
@@ -83,15 +90,17 @@
         !!page.nextCursor &&
         (await api.getHistory(first, page.nextCursor)).commits.length > 0,
     );
-    await wait(() => document.querySelectorAll('.graph-row:not(.wip-row)').length >= 20, 'prima pagina UI');
-    document.querySelector('.load-history')?.click();
-    await wait(
-      () =>
-        document.querySelectorAll('.graph-row:not(.wip-row)').length === 24 &&
-        !document.querySelector('.history-loading'),
-      'commit precedenti nella UI',
-    );
     const rows = () => [...document.querySelectorAll('.graph-row:not(.wip-row)')].map((row) => row.title);
+    const graphScroll = document.querySelector('.graph-scroll');
+    const shownCommits = (count) => rows().length === count && !document.querySelector('.history-loading');
+    await wait(() => shownCommits(40), '40 commit al primo caricamento');
+    graphScroll.scrollTop = graphScroll.scrollHeight;
+    await wait(() => shownCommits(60), 'caricamento automatico allo scorrimento');
+    // The new bottom is outside the observed region until the user scrolls again.
+    graphScroll.scrollTop = graphScroll.scrollHeight;
+    await wait(() => shownCommits(66), 'ultima pagina caricata automaticamente');
+    check('Paginazione automatica fino a esaurimento', !document.querySelector('.load-history'));
+    graphScroll.scrollTop = 0;
     const beforeRefresh = rows();
     const originalHistory = api.getHistory;
     let historyRequests = 0;
@@ -101,13 +110,42 @@
     };
     await refreshUI();
     await wait(
-      () => historyRequests >= 2 && !document.querySelector('.history-loading'),
+      () => historyRequests >= 4 && !document.querySelector('.history-loading'),
       'refresh delle pagine caricate',
     );
     api.getHistory = originalHistory;
     check(
       'Refresh conserva i commit precedenti senza duplicati',
       JSON.stringify(rows()) === JSON.stringify(beforeRefresh),
+    );
+    const branchPicker = document.querySelector('[aria-label="Cambia branch"]');
+    const chooseBranch = (value) => {
+      branchPicker.value = value;
+      branchPicker.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    check(
+      'Selettore con i soli branch locali',
+      Array.from(branchPicker.options, (option) => option.value).join() ===
+        'feature/incompatible,feature/preview,main',
+    );
+    chooseBranch('feature/incompatible');
+    await wait(() => document.querySelector('.notice[role="alert"]'), 'checkout incompatibile rifiutato');
+    check('HEAD resta su main in caso di conflitto', (await api.getLocalStatus(first)).branch === 'main');
+    await wait(() => !branchPicker.disabled && shownCommits(66), 'cronologia dopo il cambio rifiutato');
+    const preview = document.querySelector('[aria-label="Passa al branch feature/preview"]');
+    const refRow = preview.closest('.graph-row');
+    check(
+      'Riferimenti multipli nella riga del commit',
+      refRow.querySelector('.ref-more')?.textContent === '+3' &&
+        refRow.querySelectorAll('.additional-ref').length === 3,
+    );
+    preview.click();
+    await wait(() => !branchPicker.disabled && branchPicker.value === 'feature/preview', 'cambio dal badge');
+    chooseBranch('main');
+    await wait(() => !branchPicker.disabled && branchPicker.value === 'main', 'cambio dal selettore');
+    check(
+      'Cambio branch aggiorna testata e working tree',
+      (await api.getLocalStatus(first)).branch === 'main',
     );
     const staged = await api.getDiff(first, 'staged:code.ts');
     const working = await api.getDiff(first, 'working:code.ts');
@@ -223,9 +261,21 @@
     theme.dispatchEvent(new Event('change', { bubbles: true }));
     await wait(() => document.documentElement.dataset.theme === 'light', 'tema');
     check('Tema e preferenze salvati', (await api.refresh()).settings.preferences.theme === 'light');
-    await api.reorderRepositories([second, first]);
-    await refreshUI();
-    check('Riordino persistito', (await api.refresh()).settings.repositories[0].path === second);
+    card.querySelector('.repo-menu-trigger').click();
+    const menu = await wait(() => card.querySelector('.repo-menu-panel'), 'apertura menu repository');
+    const actions = [...menu.querySelectorAll('button')];
+    const down = actions.find((button) => button.textContent.trim() === 'Sposta giù');
+    const bounds = down.getBoundingClientRect();
+    check(
+      'Menu ancorato al box con tutte le azioni',
+      actions.length === 4 && !!down && down.contains(document.elementFromPoint(bounds.x + 6, bounds.y + 6)),
+    );
+    down.click();
+    await wait(
+      () => document.querySelector('.repo-strip') !== card && !document.querySelector('.repo-menu-panel'),
+      'riordino dal menu',
+    );
+    check('Riordino dal menu persistito', (await api.refresh()).settings.repositories[0].path === second);
     try {
       await api.getDiff('/not-registered', 'working:code.ts');
       throw new Error('Repository esterno accettato');

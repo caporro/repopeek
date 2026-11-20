@@ -4,13 +4,10 @@ use crate::{
     models::*,
 };
 
-fn ready(repository: &Repository) -> Result<RepositoryStatus> {
+fn worktree_status(repository: &Repository) -> Result<RepositoryStatus> {
     let status = get_status(repository);
     if status.state == "unavailable" {
         return Err(Error::new("Repository non disponibile."));
-    }
-    if status.head.is_none() {
-        return Err(Error::new("Crea prima il primo commit del repository."));
     }
     if status
         .changes
@@ -41,6 +38,39 @@ fn ready(repository: &Repository) -> Result<RepositoryStatus> {
     }
     Ok(status)
 }
+fn ready(repository: &Repository) -> Result<RepositoryStatus> {
+    let status = worktree_status(repository)?;
+    if status.head.is_none() {
+        return Err(Error::new("Crea prima il primo commit del repository."));
+    }
+    Ok(status)
+}
+
+pub fn switch_branch(repository: &Repository, name: &str) -> Result<()> {
+    worktree_status(repository)?;
+    let root = &repository.path;
+    let reference = format!("refs/heads/{name}");
+    if name.is_empty()
+        || name.starts_with('-')
+        || name.contains('\0')
+        || git(root, &["show-ref", "--verify", "--quiet", "--", &reference]).is_err()
+    {
+        return Err(Error::new("Branch locale non disponibile."));
+    }
+    git(
+        root,
+        &[
+            "switch",
+            "--no-guess",
+            "--no-recurse-submodules",
+            "--no-overwrite-ignore",
+            "--",
+            name,
+        ],
+    )?;
+    Ok(())
+}
+
 fn branch(root: &str) -> Result<String> {
     match git(root, &["symbolic-ref", "--quiet", "HEAD"]) {
         Ok(bytes) => Ok(text(&bytes).trim_end().into()),

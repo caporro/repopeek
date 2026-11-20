@@ -307,13 +307,17 @@ fn history_page(
         ));
     }
     let mut tips: Vec<&str> = vec![];
+    let mut branches = vec![];
     for record in &refs {
         let parts: Vec<_> = record.split('\0').collect();
-        if parts.len() == 4
-            && parts[3].is_empty()
-            && (parts[2].starts_with("refs/heads/") || parts[2].starts_with("refs/remotes/"))
-            && !tips.contains(&parts[0])
-        {
+        if parts.len() != 4 || !parts[3].is_empty() {
+            continue;
+        }
+        let local = parts[2].strip_prefix("refs/heads/");
+        if let Some(name) = local {
+            branches.push(name.into());
+        }
+        if (local.is_some() || parts[2].starts_with("refs/remotes/")) && !tips.contains(&parts[0]) {
             tips.push(parts[0]);
         }
     }
@@ -325,6 +329,7 @@ fn history_page(
     if tips.is_empty() {
         return Ok(HistoryPage {
             commits: vec![],
+            branches,
             head: None,
             next_cursor: None,
         });
@@ -396,6 +401,7 @@ fn history_page(
     .collect::<Result<Vec<_>>>()?;
     Ok(HistoryPage {
         commits,
+        branches,
         head,
         next_cursor: (hashes.len() > limit).then_some(HistoryCursor {
             offset: offset + limit as i64,

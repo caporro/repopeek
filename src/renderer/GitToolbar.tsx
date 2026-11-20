@@ -1,12 +1,13 @@
 import type { RepositoryOverview } from '../shared/types';
 import { Icon } from './ui';
 
-export type GitOperation = 'push' | 'pull' | 'stash' | 'restore';
+export type GitOperation = 'push' | 'pull' | 'stash' | 'restore' | 'switch';
 const labels: Record<GitOperation, string> = {
   push: 'Push in corso…',
   pull: 'Pull in corso…',
   stash: 'Salvataggio stash…',
   restore: 'Ripristino stash…',
+  switch: 'Cambio branch…',
 };
 export function GitToolbar({
   status,

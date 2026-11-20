@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import type { Repository, RepositoryOverview } from '../shared/types';
 import { RepositoryState } from './RepositoryState';
 import { FileCounters, Icon } from './ui';
@@ -24,7 +25,27 @@ export function RepositorySidebar({
 }) {
   const [dragged, setDragged] = useState<string>();
   const [dropTarget, setDropTarget] = useState<{ path: string; before: boolean }>();
+  const [menu, setMenu] = useState<{ path: string; style: CSSProperties }>();
+  const menuId = useId();
+  const menuRoot = useRef<HTMLDivElement>(null);
   const dragPath = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!menu) return;
+    const dismissOutside = (event: Event) => {
+      if (!menuRoot.current?.contains(event.target as Node)) setMenu(undefined);
+    };
+    const dismiss = () => setMenu(undefined);
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    window.addEventListener('resize', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [menu]);
+
   const clearDrag = () => {
     dragPath.current = undefined;
     setDragged(undefined);
@@ -38,14 +59,12 @@ export function RepositorySidebar({
     void reorder(paths);
   };
   return (
-    <nav className="repository-sidebar" aria-label="Repository">
-      <div className="sidebar-heading">
-        REPOSITORY <span>{statuses.length}</span>
-      </div>
+    <nav className="repository-sidebar" aria-label="Repository" onScroll={() => setMenu(undefined)}>
       <div className="repository-strips">
         {statuses.map((status, index) => {
           const repo = status.repository,
             pending = status.state === 'dirty';
+          const menuOpen = menu?.path === repo.path;
           const nameState =
             status.state === 'unavailable'
               ? 'unavailable'
@@ -61,7 +80,7 @@ export function RepositorySidebar({
               aria-label={`Repository ${displayName(repo)}`}
               tabIndex={0}
               onClick={(event) => {
-                if (!(event.target as HTMLElement).closest('button')) onSelect(repo.path);
+                if (!(event.target as Element).closest('button, .repo-menu')) onSelect(repo.path);
               }}
               onKeyDown={(event) => {
                 if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
@@ -110,6 +129,103 @@ export function RepositorySidebar({
                   {status.state !== 'unavailable' && (
                     <FileCounters counts={summarizeChanges(status.changes)} />
                   )}
+                  <div
+                    className="repo-menu"
+                    ref={menuOpen ? menuRoot : undefined}
+                    onKeyDown={(event) => {
+                      if (menuOpen && event.key === 'Escape') {
+                        menuRoot.current?.querySelector<HTMLButtonElement>('.repo-menu-trigger')?.focus();
+                        setMenu(undefined);
+                      }
+                    }}
+                  >
+                    <button
+                      className="icon-button repo-menu-trigger"
+                      aria-label={`Azioni per ${displayName(repo)}`}
+                      aria-expanded={menuOpen}
+                      aria-controls={menuOpen ? menuId : undefined}
+                      title="Azioni repository · trascina per riordinare"
+                      disabled={mutating}
+                      draggable={!mutating}
+                      onClick={(event) => {
+                        if (menuOpen) {
+                          setMenu(undefined);
+                          return;
+                        }
+                        const bounds = event.currentTarget.getBoundingClientRect();
+                        const roomBelow = window.innerHeight - bounds.bottom;
+                        setMenu({
+                          path: repo.path,
+                          style: {
+                            right: window.innerWidth - bounds.right,
+                            ...(roomBelow >= 136
+                              ? { top: bounds.bottom + 4 }
+                              : {
+                                  bottom: window.innerHeight - bounds.top + 4,
+                                }),
+                          },
+                        });
+                      }}
+                      onKeyDown={(event) => {
+                        if (!menuOpen && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+                          event.preventDefault();
+                          move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+                        }
+                      }}
+                      onDragStart={(event) => {
+                        if (mutating) {
+                          event.preventDefault();
+                          return;
+                        }
+                        setMenu(undefined);
+                        dragPath.current = repo.path;
+                        setDragged(repo.path);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('application/x-repopeek-repository', repo.path);
+                      }}
+                      onDragEnd={clearDrag}
+                    >
+                      <Icon name="more" size={16} />
+                    </button>
+                    {menuOpen && (
+                      <div
+                        id={menuId}
+                        className="repo-menu-panel"
+                        role="group"
+                        aria-label={`Azioni per ${displayName(repo)}`}
+                        style={menu.style}
+                        onClickCapture={(event) => {
+                          if (!(event.target as Element).closest('button')) return;
+                          menuRoot.current?.querySelector<HTMLButtonElement>('.repo-menu-trigger')?.focus();
+                          setMenu(undefined);
+                        }}
+                      >
+                        <button disabled={mutating || index === 0} onClick={() => move(index, index - 1)}>
+                          <Icon name="up" size={14} />
+                          Sposta su
+                        </button>
+                        <button
+                          disabled={mutating || index === statuses.length - 1}
+                          onClick={() => move(index, index + 1)}
+                        >
+                          <Icon name="down" size={14} />
+                          Sposta giù
+                        </button>
+                        <button disabled={mutating} onClick={() => onRename(repo)}>
+                          <Icon name="edit" size={14} />
+                          Rinomina
+                        </button>
+                        <button
+                          className="remove-repository"
+                          disabled={mutating}
+                          onClick={() => onRemove(repo.path)}
+                        >
+                          <Icon name="remove" size={14} />
+                          Rimuovi dalla lista
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="repo-state-row">
                   <div className="repo-state-metadata">
@@ -140,71 +256,6 @@ export function RepositorySidebar({
                     </div>
                   </div>
                   <RepositoryState deployment={status.deployment} dirty={pending} />
-                </div>
-                <div className="repo-info-bottom">
-                  <div className="repo-actions">
-                    <button
-                      className="icon-button reorder-handle"
-                      aria-label={`Riordina ${displayName(repo)}`}
-                      title="Trascina per riordinare, oppure usa ↑ e ↓"
-                      disabled={mutating}
-                      draggable={!mutating}
-                      onKeyDown={(event) => {
-                        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                          event.preventDefault();
-                          move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
-                        }
-                      }}
-                      onDragStart={(event) => {
-                        if (mutating) {
-                          event.preventDefault();
-                          return;
-                        }
-                        dragPath.current = repo.path;
-                        setDragged(repo.path);
-                        event.dataTransfer.effectAllowed = 'move';
-                        event.dataTransfer.setData('application/x-repopeek-repository', repo.path);
-                      }}
-                      onDragEnd={clearDrag}
-                    >
-                      <Icon name="grip" size={13} />
-                    </button>
-                    <button
-                      className="icon-button"
-                      aria-label={`Sposta ${displayName(repo)} su`}
-                      title="Sposta su"
-                      disabled={mutating || index === 0}
-                      onClick={() => move(index, index - 1)}
-                    >
-                      <Icon name="up" size={14} />
-                    </button>
-                    <button
-                      className="icon-button"
-                      aria-label={`Sposta ${displayName(repo)} giù`}
-                      title="Sposta giù"
-                      disabled={mutating || index === statuses.length - 1}
-                      onClick={() => move(index, index + 1)}
-                    >
-                      <Icon name="down" size={14} />
-                    </button>
-                    <button
-                      className="icon-button"
-                      title="Rinomina repository"
-                      aria-label={`Rinomina ${displayName(repo)}`}
-                      onClick={() => onRename(repo)}
-                    >
-                      <Icon name="edit" size={14} />
-                    </button>
-                    <button
-                      className="icon-button"
-                      title="Rimuovi dalla lista"
-                      aria-label={`Rimuovi ${displayName(repo)} dalla lista`}
-                      disabled={mutating}
-                      onClick={() => onRemove(repo.path)}
-                    >
-                      <Icon name="remove" size={14} />
-                    </button>
-                  </div>
                 </div>
               </div>
             </article>

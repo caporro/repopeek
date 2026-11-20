@@ -187,6 +187,9 @@ impl Service {
     pub fn pull(&self, path: &str) -> Result<()> {
         operations::pull(&self.repository(path)?)
     }
+    pub fn switch_branch(&self, path: &str, branch: &str) -> Result<()> {
+        operations::switch_branch(&self.repository(path)?, branch)
+    }
     pub fn stashes(&self, path: &str) -> Result<Vec<StashEntry>> {
         operations::stashes(&self.repository(path)?)
     }
