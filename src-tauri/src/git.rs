@@ -44,14 +44,50 @@ pub fn git(root: &str, args: &[&str]) -> Result<Vec<u8>> {
     git_limit(root, args, MAX_OUTPUT)
 }
 fn git_limit(root: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
-    git_with_timeout(root, args, limit, Duration::from_secs(15))
+    git_with_timeout(root, args, limit, Duration::from_secs(15), None)
 }
 pub fn git_network(root: &str, args: &[&str]) -> Result<Vec<u8>> {
-    git_with_timeout(root, args, MAX_OUTPUT, Duration::from_secs(120))
+    let path = network_path(std::env::var_os("PATH"));
+    git_with_timeout(root, args, MAX_OUTPUT, Duration::from_secs(120), Some(&path))
 }
-fn git_with_timeout(root: &str, args: &[&str], limit: usize, timeout: Duration) -> Result<Vec<u8>> {
+// Finder and Dock launches can omit Homebrew credential helpers such as gh.
+fn network_path(inherited: Option<std::ffi::OsString>) -> std::ffi::OsString {
+    let mut path = inherited
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !std::env::split_paths(&path).any(|entry| entry == Path::new(dir)) {
+            path.push(":");
+            path.push(dir);
+        }
+    }
+    path
+}
+
+#[test]
+fn network_path_supports_gui_launches_and_preserves_helper_priority() {
+    assert_eq!(
+        network_path(None),
+        "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+    );
+    assert_eq!(
+        network_path(Some("/custom/bin:/usr/local/bin:/usr/bin".into())),
+        "/custom/bin:/usr/local/bin:/usr/bin:/opt/homebrew/bin"
+    );
+}
+
+fn git_with_timeout(
+    root: &str,
+    args: &[&str],
+    limit: usize,
+    timeout: Duration,
+    path: Option<&std::ffi::OsStr>,
+) -> Result<Vec<u8>> {
     let _permit = GitPermit::acquire()?;
     let mut command = Command::new("/usr/bin/git");
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
     command
         .args([
             "--no-optional-locks",
