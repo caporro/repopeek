@@ -1,7 +1,7 @@
 {
   "name": "repopeek",
   "productName": "RepoPeek",
-  "version": "0.1.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Controllo repository Git, staging e commit. Locale, macOS.",
   "type": "module",
@@ -13,7 +13,9 @@
     "start": "node scripts/start.mjs",
     "test": "node scripts/test.mjs",
     "test:smoke": "node scripts/smoke.mjs",
-    "package": "tauri build --bundles app --no-sign",
+    "package": "node --import tsx scripts/package.ts",
+    "package:current": "tauri build --bundles app --no-sign",
+    "postpackage:current": "cd src-tauri/target/release/bundle/macos && /usr/bin/codesign --force --sign - --timestamp=none RepoPeek.app && /usr/bin/codesign --verify --deep --strict RepoPeek.app",
     "format": "prettier --write src tests scripts *.json *.ts *.md"
   },
   "engines": {

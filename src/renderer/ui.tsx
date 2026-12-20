@@ -21,12 +21,26 @@ export function Icon({
     | 'unstage'
     | 'commit'
     | 'remote'
+    | 'local'
+    | 'server'
+    | 'pulse'
+    | 'pin'
     | 'push'
     | 'pull'
     | 'stash';
   size?: number;
 }) {
   const paths = {
+    server: (
+      <>
+        <rect x="3" y="3" width="18" height="7" rx="2" />
+        <rect x="3" y="14" width="18" height="7" rx="2" />
+        <path d="M7 6.5h.1M7 17.5h.1" strokeWidth="2.5" />
+      </>
+    ),
+    pulse: <path d="M2 12h5l4-9 4 18 3-9h4" />,
+    local: <path d="M4 5h16v12H4zM2 20h20" />,
+    pin: <path d="M7 3h10M9 3v7l-4 4v1h14v-1l-4-4V3m-3 12v7" />,
     push: <path d="M12 16V3m0 0-5 5m5-5 5 5M4 15v6h16v-6" />,
     pull: <path d="M12 3v13m0 0-5-5m5 5 5-5M4 15v6h16v-6" />,
     stash: (

@@ -54,6 +54,11 @@ fn execute(request: Value) -> Result<Value> {
         "getOverview" => json!(history::get_overview(&repo()?)),
         "getLocalStatus" => json!(history::get_local_status(&repo()?)),
         "getHistory" => json!(history::get_history(string(0)?)?),
+        "getGraphIndex" => json!(history::get_graph_index(&repo()?)?),
+        "graphCommitDetails" => json!(history::graph_commit_details(
+            &repo()?,
+            &serde_json::from_value::<Vec<String>>(args[1].clone())?
+        )?),
         "getHistoryPage" => {
             let cursor = args
                 .get(1)
@@ -105,6 +110,10 @@ fn execute(request: Value) -> Result<Value> {
                 }
                 "diff" => Ok(json!(s.diff(string(2)?, string(3)?)?)),
                 "commitDiff" => Ok(json!(s.commit_diff(string(2)?, string(3)?, string(4)?)?)),
+                "fetch" => {
+                    s.fetch(string(2)?)?;
+                    Ok(Value::Null)
+                }
                 "push" => {
                     s.push(string(2)?)?;
                     Ok(Value::Null)

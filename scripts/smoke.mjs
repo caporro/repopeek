@@ -61,6 +61,23 @@ try {
     await git(repo, 'add', '.');
     await git(repo, 'commit', '-m', 'Initial');
   }
+  // Keep the checked-out main beyond the initial pages and the graph's virtualization threshold.
+  await git(second, 'switch', '-c', 'long-history');
+  for (let i = 1; i <= 128; i++) {
+    if (i === 64) {
+      await writeFile(path.join(second, 'midpoint.txt'), 'Detail loaded on demand\n');
+      await git(second, 'add', 'midpoint.txt');
+    }
+    await git(second, 'commit', '--allow-empty', '-m', 'Long history ' + i);
+  }
+  await git(second, 'switch', '-c', 'side', 'HEAD~1');
+  await git(second, 'commit', '--allow-empty', '-m', 'Side change');
+  await git(second, 'switch', 'long-history');
+  await git(second, 'merge', '--no-ff', '-m', 'Merge side into long history', 'side');
+  await git(second, 'switch', 'main');
+  // A local-only fetch moves an outdated remote label away from the selected midpoint.
+  await git(second, 'remote', 'add', 'origin', second);
+  await git(second, 'update-ref', 'refs/remotes/origin/long-history', 'long-history~65');
   for (let i = 0; i < 64; i++) await git(first, 'commit', '--allow-empty', '-m', 'History ' + i);
   await git(first, 'branch', 'feature/preview');
   await git(first, 'switch', '-c', 'feature/incompatible');
@@ -85,7 +102,7 @@ try {
         { path: first, name: 'Native demo' },
         { path: second, name: 'Second demo' },
       ],
-      preferences: { theme: 'dark', selectedRepository: first },
+      preferences: { theme: 'light', selectedRepository: first },
     }),
   );
   child = spawn(path.resolve('src-tauri/target/debug/repopeek'), [], {
@@ -109,6 +126,8 @@ try {
   const result = JSON.parse(await readFile(report, 'utf8'));
   console.log(JSON.stringify(result, null, 2));
   if (code !== 0 || !result.ok) process.exitCode = 1;
+  else if (result.version !== 'v' + JSON.parse(await readFile('package.json', 'utf8')).version)
+    throw new Error('Versione della finestra diversa da package.json');
 } finally {
   child?.kill();
   await rm(root, { recursive: true, force: true });

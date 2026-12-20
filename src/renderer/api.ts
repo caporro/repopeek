@@ -14,6 +14,11 @@ function subscribe(event: string, callback: () => void) {
   };
 }
 export const api: RepoPeekAPI = {
+  configuredHosts: () => invoke('configured_hosts'),
+  saveStatusToken: (host, token) => invoke('save_status_token', { host, token }),
+  removeStatusToken: (host) => invoke('remove_status_token', { host }),
+  hostStatus: (host) => invoke('host_status', { host }),
+  releaseRuns: (path, slug, runId) => invoke('release_runs', { path, slug, runId }),
   refresh: () => invoke('refresh'),
   addRepositories: () => invoke('add_repositories'),
   removeRepository: (path) => invoke('remove_repository', { path }),
@@ -22,6 +27,8 @@ export const api: RepoPeekAPI = {
   savePreferences: (preferences) => invoke('save_preferences', { preferences }),
   getDiff: (path, key) => invoke('get_diff', { path, key }),
   getHistory: (path, cursor) => invoke('get_history', { path, cursor }),
+  getGraphIndex: (path) => invoke('get_graph_index', { path }),
+  graphCommitDetails: (path, hashes) => invoke('graph_commit_details', { path, hashes }),
   getCommitDiff: (path, hash, key) => invoke('get_commit_diff', { path, hash, key }),
   stage: (path, target) => invoke('stage', { path, target }),
   unstage: (path, target) => invoke('unstage', { path, target }),
@@ -30,12 +37,15 @@ export const api: RepoPeekAPI = {
   getLocalStatus: (path) => invoke('get_local_status', { path }),
   commit: (path, message) => invoke('commit', { path, message }),
   push: (path) => invoke('push', { path }),
+  fetch: (path) => invoke('fetch', { path }),
   pull: (path) => invoke('pull', { path }),
   switchBranch: (path, branch) => invoke('switch_branch', { path, branch }),
   getStashes: (path) => invoke('get_stashes', { path }),
   stash: (path, message, includeUntracked) => invoke('stash', { path, message, includeUntracked }),
   restoreStash: (path, hash) => invoke('restore_stash', { path, hash }),
   onRefresh: (callback) => subscribe('repopeek:refresh-requested', callback),
+  onRefocus: (callback) => subscribe('repopeek:refocused', callback),
+  onStopLive: (callback) => subscribe('repopeek:stop-live', callback),
   onAddRepositories: (callback) => subscribe('repopeek:add-requested', callback),
 };
 window.repopeek = api;

@@ -2,9 +2,14 @@ use crate::{
     error::{Error, Result},
     git::*,
     models::*,
+    operations::BranchConfig,
 };
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+
+#[cfg(test)]
+mod graph_tests;
 
 const DIFF_OPTIONS: &[&str] = &[
     "--no-color",
@@ -266,12 +271,26 @@ fn summarize_changes(changes: &[Change]) -> FileCounts {
     }
     files
 }
-fn history_page(
-    root: &str,
-    limit: usize,
-    cursor: Option<&HistoryCursor>,
-    include_head: bool,
-) -> Result<HistoryPage> {
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Decorations {
+    branches: Vec<String>,
+    remote_branches: Vec<String>,
+    tags: Vec<String>,
+}
+
+struct References {
+    head: Option<String>,
+    default_branch: Option<String>,
+    branches: Vec<String>,
+    tips: Vec<String>,
+    by_hash: HashMap<String, Decorations>,
+    revision: String,
+}
+
+// Use the same roots for paging, graph navigation and authorization of detail
+// requests. Tags decorate reachable commits but cannot expose extra history.
+fn references(root: &str) -> Result<References> {
     let raw_refs = text(&git(
         root,
         &[
@@ -282,11 +301,6 @@ fn history_page(
             "refs/tags",
         ],
     )?);
-    let refs: Vec<_> = raw_refs
-        .trim()
-        .split('\n')
-        .filter(|s| !s.is_empty())
-        .collect();
     let head: Option<String> =
         match git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
             Ok(bytes) => Some(text(&bytes).trim().into()),
@@ -297,34 +311,92 @@ fn history_page(
         "{:x}",
         Sha256::digest(format!(
             "{}\n{}",
-            refs.join("\n"),
+            raw_refs.trim(),
             head.as_deref().unwrap_or("")
         ))
     );
+    let mut tips = vec![];
+    let mut branches = vec![];
+    let mut by_hash: HashMap<String, Decorations> = HashMap::new();
+    let mut origin_head = None;
+    let mut seen = HashSet::new();
+    for record in raw_refs.lines() {
+        let mut fields = record.split('\0');
+        let (Some(oid), Some(peeled), Some(reference), Some(symbolic)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(Error::new("Riferimenti Git non riconosciuti."));
+        };
+        if !symbolic.is_empty() {
+            if reference == "refs/remotes/origin/HEAD" {
+                origin_head = symbolic.strip_prefix("refs/remotes/origin/");
+            }
+            continue;
+        }
+        let hash = if peeled.is_empty() { oid } else { peeled };
+        let labels = by_hash.entry(hash.into()).or_default();
+        if let Some(name) = reference.strip_prefix("refs/heads/") {
+            branches.push(name.into());
+            labels.branches.push(name.into());
+        } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
+            labels.remote_branches.push(name.into());
+        } else if let Some(name) = reference.strip_prefix("refs/tags/") {
+            labels.tags.push(name.into());
+            continue;
+        } else {
+            continue;
+        }
+        if seen.insert(hash) {
+            tips.push(hash.to_owned());
+        }
+    }
+    if let Some(head) = &head {
+        if !seen.contains(head.as_str()) {
+            tips.push(head.clone());
+        }
+    }
+    let default_branch = origin_head
+        .map(|name| {
+            if branches.iter().any(|b| b == name) {
+                name.to_owned()
+            } else {
+                format!("origin/{name}")
+            }
+        })
+        .or_else(|| {
+            ["main", "master"]
+                .into_iter()
+                .find(|name| branches.iter().any(|b| b == name))
+                .map(String::from)
+        });
+    Ok(References {
+        head,
+        default_branch,
+        branches,
+        tips,
+        by_hash,
+        revision,
+    })
+}
+
+fn history_page(
+    root: &str,
+    limit: usize,
+    cursor: Option<&HistoryCursor>,
+    include_head: bool,
+) -> Result<HistoryPage> {
+    let References {
+        head,
+        branches,
+        tips,
+        by_hash,
+        revision,
+        ..
+    } = references(root)?;
     if cursor.is_some_and(|cursor| cursor.revision != revision) {
         return Err(Error::new(
             "La cronologia è cambiata. Ricarica la lista per continuare.",
         ));
-    }
-    let mut tips: Vec<&str> = vec![];
-    let mut branches = vec![];
-    for record in &refs {
-        let parts: Vec<_> = record.split('\0').collect();
-        if parts.len() != 4 || !parts[3].is_empty() {
-            continue;
-        }
-        let local = parts[2].strip_prefix("refs/heads/");
-        if let Some(name) = local {
-            branches.push(name.into());
-        }
-        if (local.is_some() || parts[2].starts_with("refs/remotes/")) && !tips.contains(&parts[0]) {
-            tips.push(parts[0]);
-        }
-    }
-    if let Some(head) = &head {
-        if !tips.contains(&head.as_str()) {
-            tips.push(head);
-        }
     }
     if tips.is_empty() {
         return Ok(HistoryPage {
@@ -338,7 +410,7 @@ fn history_page(
     let max_count = format!("--max-count={}", limit + 1);
     let skip = format!("--skip={offset}");
     let mut args = vec!["rev-list", "--date-order", &max_count, &skip];
-    args.extend(tips);
+    args.extend(tips.iter().map(String::as_str));
     args.push("--");
     let hashes_output = text(&git(root, &args)?);
     let hashes: Vec<_> = hashes_output
@@ -354,34 +426,27 @@ fn history_page(
             }
         }
     }
-    let metadata = commit_metadata(root, &visible)?;
-    let commits = crate::parallel::map(&metadata, 2, |metadata| -> Result<CommitSummary> {
+    Ok(HistoryPage {
+        commits: summaries(root, &visible, &by_hash)?,
+        branches,
+        head,
+        next_cursor: (hashes.len() > limit).then_some(HistoryCursor {
+            offset: offset + limit as i64,
+            revision,
+        }),
+    })
+}
+
+fn summaries(
+    root: &str,
+    hashes: &[&str],
+    by_hash: &HashMap<String, Decorations>,
+) -> Result<Vec<CommitSummary>> {
+    let metadata = commit_metadata(root, hashes)?;
+    crate::parallel::map(&metadata, 2, |metadata| -> Result<CommitSummary> {
         let hash = metadata.hash.as_str();
         let data = commit_changes(root, metadata)?;
-        let mut branches = vec![];
-        let mut remote_branches = vec![];
-        let mut tags = vec![];
-        for record in &refs {
-            let parts: Vec<_> = record.split('\0').collect();
-            if parts.len() != 4 || !parts[3].is_empty() {
-                continue;
-            }
-            if (if parts[1].is_empty() {
-                parts[0]
-            } else {
-                parts[1]
-            }) != hash
-            {
-                continue;
-            }
-            if let Some(name) = parts[2].strip_prefix("refs/heads/") {
-                branches.push(name.into());
-            } else if let Some(name) = parts[2].strip_prefix("refs/remotes/") {
-                remote_branches.push(name.into());
-            } else if let Some(name) = parts[2].strip_prefix("refs/tags/") {
-                tags.push(name.into());
-            }
-        }
+        let labels = by_hash.get(hash).cloned().unwrap_or_default();
         let changes: Vec<_> = data.entries.into_iter().map(|entry| entry.change).collect();
         Ok(CommitSummary {
             hash: hash.into(),
@@ -390,24 +455,15 @@ fn history_page(
             authored_at: data.authored_at,
             body: data.body,
             parents: data.parents,
-            branches,
-            remote_branches,
-            tags,
+            branches: labels.branches,
+            remote_branches: labels.remote_branches,
+            tags: labels.tags,
             files: summarize_changes(&changes),
             changes,
         })
     })
     .into_iter()
-    .collect::<Result<Vec<_>>>()?;
-    Ok(HistoryPage {
-        commits,
-        branches,
-        head,
-        next_cursor: (hashes.len() > limit).then_some(HistoryCursor {
-            offset: offset + limit as i64,
-            revision,
-        }),
-    })
+    .collect()
 }
 pub fn get_history(root: &str) -> Result<Vec<CommitSummary>> {
     Ok(history_page(root, 5, None, false)?.commits)
@@ -429,6 +485,142 @@ pub fn get_history_page(
     }
     history_page(&repository.path, 20, cursor, false)
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphIndex {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_repo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_branch: Option<String>,
+    pub commits: Vec<GraphCommit>,
+    pub upstreams: HashMap<String, String>,
+    pub push_targets: HashMap<String, String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphCommit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub author: String,
+    pub authored_at: String,
+    #[serde(flatten)]
+    labels: Decorations,
+}
+
+pub fn get_graph_index(repository: &Repository) -> Result<GraphIndex> {
+    let root = &repository.path;
+    if resolve_repository(root)? != *root {
+        return Err(Error::new("Repository non disponibile."));
+    }
+    let mut refs = references(root)?;
+    let mut graph = GraphIndex {
+        github_repo: None,
+        head: refs.head,
+        default_branch: refs.default_branch,
+        commits: vec![],
+        upstreams: HashMap::new(),
+        push_targets: HashMap::new(),
+    };
+    if refs.tips.is_empty() {
+        return Ok(graph);
+    }
+    let config = BranchConfig::read(root)?;
+    graph.github_repo = config.github_repo();
+    for name in refs.branches {
+        if let Some((remote, reference)) = config.upstream(&name) {
+            if let Some(branch) = reference.strip_prefix("refs/heads/") {
+                let upstream = if remote == "." {
+                    reference.to_owned()
+                } else {
+                    format!("{remote}/{branch}")
+                };
+                graph.upstreams.insert(name.clone(), upstream);
+            }
+        }
+        if let Ok((remote, branch)) = config.push_target(&name) {
+            graph
+                .push_targets
+                .insert(name.clone(), format!("{remote}/{branch}"));
+        }
+    }
+
+    // One traversal for search, related-commit highlighting and stable lanes.
+    // Bodies, changed files and line stats are only requested for visible rows.
+    let mut args = vec![
+        "log",
+        "--date-order",
+        "--no-patch",
+        "--no-notes",
+        "--no-show-signature",
+        "--no-color",
+        "--no-decorate",
+        "-z",
+        "--format=%H%x00%P%x00%s%x00%an%x00%aI",
+    ];
+    args.extend(refs.tips.iter().map(String::as_str));
+    args.push("--");
+    let output = text(&git(root, &args)?);
+    let mut fields = output.split_terminator('\0');
+    while let Some(hash) = fields.next() {
+        let (Some(parents), Some(subject), Some(author), Some(authored_at)) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(Error::new("Metadati Git non riconosciuti."));
+        };
+        if !valid_hash(hash) {
+            return Err(Error::new("Hash del commit non riconosciuto."));
+        }
+        graph.commits.push(GraphCommit {
+            hash: hash.into(),
+            parents: parents.split_whitespace().map(String::from).collect(),
+            subject: subject.into(),
+            author: author.into(),
+            authored_at: authored_at.into(),
+            labels: refs.by_hash.remove(hash).unwrap_or_default(),
+        });
+    }
+    Ok(graph)
+}
+
+pub fn graph_commit_details(
+    repository: &Repository,
+    hashes: &[String],
+) -> Result<Vec<CommitSummary>> {
+    let root = &repository.path;
+    if hashes.len() > 40
+        || hashes.iter().any(|hash| !valid_hash(hash))
+        || hashes.iter().collect::<HashSet<_>>().len() != hashes.len()
+    {
+        return Err(Error::new("Elenco dei commit non valido."));
+    }
+    if resolve_repository(root)? != *root {
+        return Err(Error::new("Repository non disponibile."));
+    }
+    if hashes.is_empty() {
+        return Ok(vec![]);
+    }
+    let refs = references(root)?;
+    let hashes: Vec<_> = hashes.iter().map(String::as_str).collect();
+    // The requested set minus all visible histories must be empty. Check all
+    // hashes in one walk, even when the selection spans several branches.
+    let mut check = vec!["rev-list", "--max-count=1"];
+    check.extend_from_slice(&hashes);
+    check.push("--not");
+    check.extend(refs.tips.iter().map(String::as_str));
+    check.push("--");
+    if refs.tips.is_empty() || !git(root, &check)?.is_empty() {
+        return Err(Error::new(
+            "Commit non raggiungibile. Aggiorna la cronologia.",
+        ));
+    }
+    summaries(root, &hashes, &refs.by_hash)
+}
+
 pub fn get_deployment_status(root: &str) -> DeploymentStatus {
     let head = match git(root, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) {
         Ok(bytes) => text(&bytes).trim().to_string(),

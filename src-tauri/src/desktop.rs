@@ -82,13 +82,10 @@ async fn rename_repository(
 }
 #[tauri::command]
 async fn save_preferences(
-    app: AppHandle,
     state: State<'_, Shared>,
     preferences: PreferencesPatch,
 ) -> std::result::Result<Settings, String> {
-    let settings = action(state, move |s| s.preferences(preferences)).await?;
-    app.set_theme(theme(&settings.preferences.theme));
-    Ok(settings)
+    action(state, move |s| s.preferences(preferences)).await
 }
 #[tauri::command]
 async fn get_diff(
@@ -106,6 +103,41 @@ async fn get_history(
 ) -> std::result::Result<HistoryPage, String> {
     read_action(state, move |s| {
         history::get_history_page(&s.repository(&path)?, cursor.as_ref())
+    })
+    .await
+}
+#[tauri::command]
+async fn get_graph_index(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<history::GraphIndex, String> {
+    read_action(state, move |s| {
+        history::get_graph_index(&s.repository(&path)?)
+    })
+    .await
+}
+#[tauri::command]
+async fn release_runs(
+    state: State<'_, Shared>,
+    path: String,
+    slug: String,
+    run_id: Option<u64>,
+) -> std::result::Result<Vec<crate::releases::ReleaseRun>, String> {
+    let repository = state.repository(&path).map_err(|e| e.message)?;
+    // A remote observation must never hold the Git operations lock.
+    tauri::async_runtime::spawn_blocking(move || crate::releases::read(&repository, &slug, run_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.message)
+}
+#[tauri::command]
+async fn graph_commit_details(
+    state: State<'_, Shared>,
+    path: String,
+    hashes: Vec<String>,
+) -> std::result::Result<Vec<CommitSummary>, String> {
+    read_action(state, move |s| {
+        history::graph_commit_details(&s.repository(&path)?, &hashes)
     })
     .await
 }
@@ -170,14 +202,10 @@ async fn commit(
     .await
 }
 
-fn theme(value: &str) -> Option<Theme> {
-    match value {
-        "dark" => Some(Theme::Dark),
-        "light" => Some(Theme::Light),
-        _ => None,
-    }
+#[tauri::command]
+async fn fetch(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
+    action(state, move |s| s.fetch(&path)).await
 }
-
 #[tauri::command]
 async fn push(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
     action(state, move |s| s.push(&path)).await
@@ -228,7 +256,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
                     && url.port() == Some(1420))
         });
     #[cfg(feature = "smoke")]
-    let builder = builder.initialization_script(include_str!("../../scripts/native-smoke.js"));
+    let builder = builder
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .initialization_script(include_str!("../../scripts/native-smoke.js"));
     builder.build()?;
     Ok(())
 }
@@ -279,6 +309,11 @@ fn install_menu(app: &AppHandle) -> tauri::Result<()> {
 }
 #[cfg(feature = "smoke")]
 #[tauri::command]
+fn smoke_progress(label: String) {
+    eprintln!("Smoke · {label}");
+}
+#[cfg(feature = "smoke")]
+#[tauri::command]
 fn smoke_complete(app: AppHandle, report: serde_json::Value) -> std::result::Result<(), String> {
     let file = std::env::var("REPOPEEK_SMOKE_REPORT").map_err(|e| e.to_string())?;
     std::fs::write(
@@ -299,8 +334,7 @@ pub fn run() {
                 .map(std::path::PathBuf::from)
                 .unwrap_or(directory);
             let service = Arc::new(Service::new(directory.join("config/settings.json")));
-            let settings = service.settings()?;
-            app.set_theme(theme(&settings.preferences.theme));
+            app.set_theme(Some(Theme::Dark));
             app.manage(service);
             install_menu(app.handle())?;
             create_window(app.handle())?;
@@ -323,11 +357,18 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(true) = event {
-                let _ = window.emit("repopeek:refresh-requested", ());
+                let _ = window.emit("repopeek:refocused", ());
+            } else if let WindowEvent::Focused(false) = event {
+                let _ = window.emit("repopeek:stop-live", ());
             }
         });
     #[cfg(not(feature = "smoke"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        crate::monitor::configured_hosts,
+        crate::monitor::host_status,
+        crate::monitor::save_status_token,
+        crate::monitor::remove_status_token,
+        release_runs,
         refresh,
         add_repositories,
         remove_repository,
@@ -336,6 +377,9 @@ pub fn run() {
         save_preferences,
         get_diff,
         get_history,
+        get_graph_index,
+        graph_commit_details,
+        fetch,
         get_commit_diff,
         get_local_status,
         stage,
@@ -352,6 +396,11 @@ pub fn run() {
     ]);
     #[cfg(feature = "smoke")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        crate::monitor::configured_hosts,
+        crate::monitor::host_status,
+        crate::monitor::save_status_token,
+        crate::monitor::remove_status_token,
+        release_runs,
         refresh,
         add_repositories,
         remove_repository,
@@ -360,6 +409,9 @@ pub fn run() {
         save_preferences,
         get_diff,
         get_history,
+        get_graph_index,
+        graph_commit_details,
+        fetch,
         get_commit_diff,
         get_local_status,
         stage,
@@ -373,6 +425,7 @@ pub fn run() {
         stash,
         restore_stash,
         commit,
+        smoke_progress,
         smoke_complete
     ]);
     builder

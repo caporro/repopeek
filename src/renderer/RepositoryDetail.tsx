@@ -1,6 +1,7 @@
 import type { Change, CommitSummary, RepositoryOverview } from '../shared/types';
 import { FileTree } from './FileTree';
-import { CommitRefs } from './CommitGraph';
+import { CommitRefs } from './GraphRow';
+import type { BranchRow } from '../shared/branch-graph';
 import { FileCounters, Icon, LineCounters } from './ui';
 import { summarizeChanges } from '../shared/change-summary';
 import { sumLines } from '../shared/change-tree';
@@ -12,6 +13,7 @@ export interface CommitDraft {
 export function RepositoryDetail({
   status,
   commit,
+  graphRow,
   selected,
   mutating,
   moving,
@@ -25,6 +27,7 @@ export function RepositoryDetail({
 }: {
   status: RepositoryOverview;
   commit?: CommitSummary;
+  graphRow?: BranchRow;
   selected?: string;
   mutating: boolean;
   moving: boolean;
@@ -63,7 +66,7 @@ export function RepositoryDetail({
                 })}
               </span>
             </p>
-            <CommitRefs commit={commit} head={status.head} all />
+            <CommitRefs commit={commit} head={status.head} row={graphRow} />
             {commit.body && <p className="commit-body">{commit.body}</p>}
             {commit.parents.length > 1 && (
               <p className="merge-note">Merge · diff rispetto al primo genitore</p>

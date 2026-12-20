@@ -3,6 +3,7 @@ use crate::{
     git::*,
     models::*,
 };
+use std::collections::HashMap;
 
 fn worktree_status(repository: &Repository) -> Result<RepositoryStatus> {
     let status = get_status(repository);
@@ -80,62 +81,131 @@ fn branch(root: &str) -> Result<String> {
         Err(error) => Err(error),
     }
 }
-fn config(root: &str, key: &str) -> Result<Option<String>> {
-    match git(root, &["config", "--get", key]) {
-        Ok(bytes) => Ok(Some(text(&bytes).trim_end().into())),
-        Err(error) if error.code == Some(1) => Ok(None),
-        Err(error) => Err(error),
+fn remotes(root: &str) -> Result<Vec<String>> {
+    Ok(text(&git(root, &["remote"])?)
+        .lines()
+        .map(String::from)
+        .collect())
+}
+
+// One config read for all branches. Keep the graph's push preview and the
+// actual push on the same rules, including a distinct pushRemote.
+pub(crate) struct BranchConfig {
+    remotes: Vec<String>,
+    values: HashMap<String, String>,
+}
+
+impl BranchConfig {
+    pub(crate) fn read(root: &str) -> Result<Self> {
+        let pattern =
+            r"^branch\..*\.(remote|merge|pushremote)$|^remote\.pushdefault$|^remote\.origin\.url$";
+        let values = match git(root, &["config", "-z", "--get-regexp", pattern]) {
+            Ok(bytes) => text(&bytes)
+                .split_terminator('\0')
+                .map(|pair| {
+                    let (key, value) = pair.split_once('\n').unwrap_or((pair, ""));
+                    (key.to_owned(), value.trim_end().to_owned())
+                })
+                .collect(),
+            Err(error) if error.code == Some(1) => HashMap::new(),
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            remotes: remotes(root)?,
+            values,
+        })
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
+    pub(crate) fn github_repo(&self) -> Option<String> {
+        crate::releases::project(self.get("remote.origin.url")?)
+    }
+
+    pub(crate) fn upstream(&self, name: &str) -> Option<(&str, &str)> {
+        Some((
+            self.get(&format!("branch.{name}.remote"))?,
+            self.get(&format!("branch.{name}.merge"))?,
+        ))
+    }
+
+    pub(crate) fn push_target<'a>(&'a self, name: &'a str) -> Result<(&'a str, &'a str)> {
+        let tracking = self.get(&format!("branch.{name}.remote"));
+        let remote = self
+            .get(&format!("branch.{name}.pushremote"))
+            .or_else(|| self.get("remote.pushdefault"))
+            .or(tracking)
+            .or_else(|| {
+                self.remotes
+                    .iter()
+                    .find(|r| *r == "origin")
+                    .map(String::as_str)
+            })
+            .or_else(|| (self.remotes.len() == 1).then(|| self.remotes[0].as_str()))
+            .ok_or_else(|| {
+                Error::new(
+                    "Nessun remoto univoco per il push. Configura origin o l’upstream del branch.",
+                )
+            })?;
+        if !self.remotes.iter().any(|r| r == remote) {
+            return Err(Error::new(
+                "Il remoto configurato per il push non è disponibile.",
+            ));
+        }
+        let destination = match self.upstream(name) {
+            Some((r, reference)) if r == remote => reference
+                .strip_prefix("refs/heads/")
+                .ok_or_else(|| Error::new("Il push richiede un branch remoto."))?,
+            _ => name,
+        };
+        Ok((remote, destination))
     }
 }
-fn upstream(root: &str, branch: &str) -> Result<(Option<String>, Option<String>)> {
-    let name = branch
-        .strip_prefix("refs/heads/")
-        .ok_or_else(|| Error::new("Branch non valido."))?;
-    Ok((
-        config(root, &format!("branch.{name}.remote"))?,
-        config(root, &format!("branch.{name}.merge"))?,
-    ))
+
+pub fn fetch(repository: &Repository) -> Result<()> {
+    let root = &repository.path;
+    if resolve_repository(root)? != *root {
+        return Err(Error::new("Repository non disponibile."));
+    }
+    let remotes = remotes(root)?;
+    if remotes.is_empty() {
+        return Err(Error::new("Nessun remoto configurato per il fetch."));
+    }
+    for remote in remotes {
+        // Ignore configured mappings, including mirror fetches into local heads.
+        let mapping = format!("+refs/heads/*:refs/remotes/{remote}/*");
+        git_network(
+            root,
+            &[
+                "fetch",
+                "--no-prune",
+                "--no-prune-tags",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--",
+                &remote,
+                &mapping,
+            ],
+        )?;
+    }
+    Ok(())
 }
+
 pub fn push(repository: &Repository) -> Result<()> {
     ready(repository)?;
     let root = &repository.path;
     let branch = branch(root)?;
-    let name = branch.strip_prefix("refs/heads/").unwrap();
-    let (tracking_remote, tracking_ref) = upstream(root, &branch)?;
-    let output = text(&git(root, &["remote"])?);
-    let remotes: Vec<_> = output.lines().collect();
-    let preferred = config(root, &format!("branch.{name}.pushRemote"))?
-        .or(config(root, "remote.pushDefault")?)
-        .or(tracking_remote.clone());
-    let remote = preferred
-        .or_else(|| {
-            if remotes.contains(&"origin") {
-                Some("origin".into())
-            } else if remotes.len() == 1 {
-                Some(remotes[0].into())
-            } else {
-                None
-            }
-        })
-        .ok_or_else(|| {
-            Error::new(
-                "Nessun remoto univoco per il push. Configura origin o l’upstream del branch.",
-            )
-        })?;
-    if !remotes.contains(&remote.as_str()) {
-        return Err(Error::new(
-            "Il remoto configurato per il push non è disponibile.",
-        ));
-    }
-    let destination = if tracking_remote.as_deref() == Some(remote.as_str()) {
-        tracking_ref.as_deref().unwrap_or(&branch)
-    } else {
-        &branch
-    };
-    if !destination.starts_with("refs/heads/") {
-        return Err(Error::new("Il push richiede un branch remoto."));
-    }
-    git(root, &["check-ref-format", destination])?;
+    let name = branch
+        .strip_prefix("refs/heads/")
+        .ok_or_else(|| Error::new("Branch non valido."))?;
+    let config = BranchConfig::read(root)?;
+    let (remote, target) = config.push_target(name)?;
+    let destination = format!("refs/heads/{target}");
+    git(root, &["check-ref-format", &destination])?;
     let refspec = format!("{branch}:{destination}");
     let mirror = format!("remote.{remote}.mirror=false");
     let mut args = vec![
@@ -146,10 +216,10 @@ pub fn push(repository: &Repository) -> Result<()> {
         "push",
         "--porcelain",
     ];
-    if tracking_remote.is_none() || tracking_ref.is_none() {
+    if config.upstream(name).is_none() {
         args.push("--set-upstream")
     }
-    args.extend(["--", &remote, &refspec]);
+    args.extend(["--", remote, &refspec]);
     git_network(root, &args)?;
     Ok(())
 }
@@ -162,8 +232,11 @@ pub fn pull(repository: &Repository) -> Result<()> {
     }
     let root = &repository.path;
     let branch = branch(root)?;
-    let (remote, reference) = upstream(root, &branch)?;
-    let (Some(remote), Some(reference)) = (remote, reference) else {
+    let name = branch
+        .strip_prefix("refs/heads/")
+        .ok_or_else(|| Error::new("Branch non valido."))?;
+    let config = BranchConfig::read(root)?;
+    let Some((remote, reference)) = config.upstream(name) else {
         return Err(Error::new(
             "Branch senza upstream. Esegui prima un push o configura il branch remoto.",
         ));
@@ -171,7 +244,7 @@ pub fn pull(repository: &Repository) -> Result<()> {
     if !reference.starts_with("refs/heads/") {
         return Err(Error::new("Il pull richiede un branch remoto."));
     }
-    git(root, &["check-ref-format", &reference])?;
+    git(root, &["check-ref-format", reference])?;
     git_network(
         root,
         &[
@@ -184,8 +257,8 @@ pub fn pull(repository: &Repository) -> Result<()> {
             "--no-tags",
             "--no-recurse-submodules",
             "--",
-            &remote,
-            &reference,
+            remote,
+            reference,
         ],
     )?;
     Ok(())

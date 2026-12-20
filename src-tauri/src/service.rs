@@ -181,6 +181,9 @@ impl Service {
         }
         Ok(history::get_commit_diff(&self.repository(path)?, hash, key))
     }
+    pub fn fetch(&self, path: &str) -> Result<()> {
+        operations::fetch(&self.repository(path)?)
+    }
     pub fn push(&self, path: &str) -> Result<()> {
         operations::push(&self.repository(path)?)
     }

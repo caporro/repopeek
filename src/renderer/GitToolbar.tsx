@@ -1,8 +1,9 @@
 import type { RepositoryOverview } from '../shared/types';
 import { Icon } from './ui';
 
-export type GitOperation = 'push' | 'pull' | 'stash' | 'restore' | 'switch';
+export type GitOperation = 'fetch' | 'push' | 'pull' | 'stash' | 'restore' | 'switch';
 const labels: Record<GitOperation, string> = {
+  fetch: 'Fetch in corso…',
   push: 'Push in corso…',
   pull: 'Pull in corso…',
   stash: 'Salvataggio stash…',
@@ -14,6 +15,7 @@ export function GitToolbar({
   busy,
   operation,
   message,
+  onFetch,
   onPush,
   onPull,
   onStash,
@@ -22,6 +24,7 @@ export function GitToolbar({
   busy: boolean;
   operation?: GitOperation;
   message?: string;
+  onFetch: () => void;
   onPush: () => void;
   onPull: () => void;
   onStash: () => void;
@@ -31,6 +34,14 @@ export function GitToolbar({
   const conflicts = status.changes.some((change) => change.kind === 'conflict');
   return (
     <div className="git-toolbar" role="toolbar" aria-label="Operazioni Git">
+      <button
+        onClick={onFetch}
+        disabled={busy || status.state === 'unavailable'}
+        title="Aggiorna i branch remoti senza modificare i file locali"
+      >
+        <Icon name="refresh" />
+        Fetch
+      </button>
       <button
         onClick={onPush}
         disabled={busy || unavailable || detached || conflicts}

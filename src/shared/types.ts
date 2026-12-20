@@ -1,3 +1,4 @@
+import type { Host, HostStatus, ReleaseRun } from './monitor';
 export type Section = 'staged' | 'working' | 'commit';
 export type ChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflict';
 export type FileView = 'list' | 'tree';
@@ -46,7 +47,7 @@ export interface RepositoryStatus {
   error?: string;
   statsError?: string;
 }
-export interface CommitSummary {
+export interface GraphCommitMeta {
   hash: string;
   subject: string;
   parents: string[];
@@ -55,6 +56,16 @@ export interface CommitSummary {
   tags: string[];
   author: string;
   authoredAt: string;
+}
+export interface GraphIndex {
+  githubRepo?: string;
+  head?: string;
+  defaultBranch?: string;
+  commits: GraphCommitMeta[];
+  upstreams: Record<string, string>;
+  pushTargets: Record<string, string>;
+}
+export interface CommitSummary extends GraphCommitMeta {
   body: string;
   files: FileCounts;
   changes: Change[];
@@ -104,6 +115,11 @@ export interface StashEntry {
   subject: string;
 }
 export interface RepoPeekAPI {
+  configuredHosts(): Promise<Host[]>;
+  saveStatusToken(host: Host, token: string): Promise<void>;
+  removeStatusToken(host: Host): Promise<void>;
+  hostStatus(host: Host): Promise<HostStatus>;
+  releaseRuns(path: string, slug: string, runId?: number): Promise<ReleaseRun[]>;
   refresh(): Promise<AppState>;
   addRepositories(): Promise<AddResult>;
   removeRepository(path: string): Promise<Settings>;
@@ -112,6 +128,8 @@ export interface RepoPeekAPI {
   savePreferences(preferences: Partial<Preferences>): Promise<Settings>;
   getDiff(path: string, key: string): Promise<DiffResult>;
   getHistory(path: string, cursor?: HistoryCursor): Promise<HistoryPage>;
+  getGraphIndex(path: string): Promise<GraphIndex>;
+  graphCommitDetails(path: string, hashes: string[]): Promise<CommitSummary[]>;
   getCommitDiff(path: string, hash: string, key: string): Promise<DiffResult>;
   stage(path: string, target: ChangeTarget): Promise<RepositoryStatus>;
   unstage(path: string, target: ChangeTarget): Promise<RepositoryStatus>;
@@ -120,11 +138,14 @@ export interface RepoPeekAPI {
   getLocalStatus(path: string): Promise<RepositoryStatus>;
   commit(path: string, message: string): Promise<void>;
   push(path: string): Promise<void>;
+  fetch(path: string): Promise<void>;
   pull(path: string): Promise<void>;
   switchBranch(path: string, branch: string): Promise<void>;
   getStashes(path: string): Promise<StashEntry[]>;
   stash(path: string, message: string, includeUntracked: boolean): Promise<void>;
   restoreStash(path: string, hash: string): Promise<void>;
   onRefresh(callback: () => void): () => void;
+  onRefocus(callback: () => void): () => void;
+  onStopLive(callback: () => void): () => void;
   onAddRepositories(callback: () => void): () => void;
 }

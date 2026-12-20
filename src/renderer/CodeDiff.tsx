@@ -56,14 +56,12 @@ function language(file: string) {
     )[file.split('.').pop()?.toLowerCase() ?? ''] ?? 'plaintext'
   );
 }
-export function CodeDiff({ result, file, dark }: { result: DiffResult; file: string; dark: boolean }) {
+export function CodeDiff({ result, file }: { result: DiffResult; file: string }) {
   const container = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    monaco.editor.setTheme(dark ? 'repopeek-dark' : 'vs');
-  }, [dark]);
   useEffect(() => {
     if (!container.current || result.type === 'message') return;
     const options: monaco.editor.IStandaloneEditorConstructionOptions = {
+      theme: 'repopeek-dark',
       automaticLayout: true,
       readOnly: true,
       domReadOnly: true,

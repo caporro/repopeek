@@ -48,7 +48,13 @@ fn git_limit(root: &str, args: &[&str], limit: usize) -> Result<Vec<u8>> {
 }
 pub fn git_network(root: &str, args: &[&str]) -> Result<Vec<u8>> {
     let path = network_path(std::env::var_os("PATH"));
-    git_with_timeout(root, args, MAX_OUTPUT, Duration::from_secs(120), Some(&path))
+    git_with_timeout(
+        root,
+        args,
+        MAX_OUTPUT,
+        Duration::from_secs(120),
+        Some(&path),
+    )
 }
 // Finder and Dock launches can omit Homebrew credential helpers such as gh.
 fn network_path(inherited: Option<std::ffi::OsString>) -> std::ffi::OsString {
@@ -111,7 +117,16 @@ fn git_with_timeout(
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    bounded_command(command, limit, timeout)
+}
+
+pub(crate) fn bounded_command(
+    mut command: Command,
+    limit: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

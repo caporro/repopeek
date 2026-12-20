@@ -9,9 +9,16 @@ import type {
   RepositoryOverview,
   RepositoryStatus,
   Settings,
-  Theme,
 } from '../shared/types';
+import { version } from '../../package.json';
 import { RepositorySidebar } from './RepositorySidebar';
+import { ServerDialog } from './ServerDialog';
+import { HostIndicators } from './HostIndicators';
+import { monitor } from './remote-data';
+import type { Host } from '../shared/monitor';
+import { reconcileCommit } from '../shared/graph-view';
+import type { GraphLookup } from '../shared/graph-view';
+import type { BranchRow } from '../shared/branch-graph';
 import { CommitGraph } from './CommitGraph';
 import { GitToolbar } from './GitToolbar';
 import type { GitOperation } from './GitToolbar';
@@ -39,6 +46,7 @@ export function App() {
   const [state, setState] = useState<AppState>();
   const [activeRepository, setActiveRepository] = useState<string>();
   const [sources, setSources] = useState<Record<string, CommitSummary | undefined>>({});
+  const [selectedRow, setSelectedRow] = useState<BranchRow>();
   const [drafts, setDrafts] = useState<Record<string, CommitDraft>>({});
   const [detail, setDetail] = useState<Detail>();
   const [diff, setDiff] = useState<DiffResult>();
@@ -48,10 +56,10 @@ export function App() {
   const [gitOperation, setGitOperation] = useState<{ path: string; kind: GitOperation }>();
   const [gitMessage, setGitMessage] = useState<{ path: string; text: string }>();
   const [stashPath, setStashPath] = useState<string>();
+  const [server, setServer] = useState<Host | 'auto'>();
   const [pendingMoves, setPendingMoves] = useState<PendingMove[]>([]);
   const [error, setError] = useState('');
   const [rename, setRename] = useState<{ repository: Repository; name: string }>();
-  const [systemDark, setSystemDark] = useState(matchMedia('(prefers-color-scheme: dark)').matches);
   const refreshBusy = useRef(false),
     refreshAgain = useRef(false),
     mutationBusy = useRef(false);
@@ -64,12 +72,25 @@ export function App() {
   knownRepositories.current = new Set(state?.settings.repositories.map((repository) => repository.path));
   const statsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const theme = state?.settings.preferences.theme ?? 'system';
-  const dark = theme === 'dark' || (theme === 'system' && systemDark);
   const requestedPath = activeRepository ?? state?.settings.preferences.selectedRepository;
   const current =
     state?.statuses.find((status) => status.repository.path === requestedPath) ?? state?.statuses[0];
   const currentPath = current?.repository.path;
+  const reconcileGraph = useCallback(
+    (byHash: GraphLookup['byHash']) => {
+      if (!currentPath) return;
+      setSources((previous) => {
+        const old = previous[currentPath];
+        if (!old) return previous;
+        const commit = reconcileCommit(old, byHash);
+        return commit === old ? previous : { ...previous, [currentPath]: commit };
+      });
+      setDetail((old) =>
+        old?.path === currentPath && old.commit && !byHash.has(old.commit.hash) ? undefined : old,
+      );
+    },
+    [currentPath],
+  );
   const source =
     current && current.state !== 'unavailable'
       ? (sources[current.repository.path] ??
@@ -127,6 +148,14 @@ export function App() {
       setRefreshing(false);
     }
   }, []);
+  // Never await network or Keychain work inside the Git refresh/mutation queue.
+  const refreshAll = useCallback(
+    (reason: 'startup' | 'manual' | 'focus') => {
+      void refresh();
+      void monitor.refresh(reason);
+    },
+    [refresh],
+  );
   const mutate = useCallback(
     async (action: () => Promise<unknown>, refreshOnError = false) => {
       if (mutationBusy.current) return false;
@@ -160,21 +189,16 @@ export function App() {
     [mutate],
   );
   useEffect(() => {
-    void refresh();
-    const unsubscribe = window.repopeek.onRefresh(() => void refresh());
+    refreshAll('startup');
+    const unsubscribe = window.repopeek.onRefresh(() => refreshAll('manual'));
+    const unsubscribeFocus = window.repopeek.onRefocus(() => refreshAll('focus'));
     const unsubscribeAdd = window.repopeek.onAddRepositories(() => void add());
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    const change = () => setSystemDark(media.matches);
-    media.addEventListener('change', change);
     return () => {
       unsubscribe();
+      unsubscribeFocus();
       unsubscribeAdd();
-      media.removeEventListener('change', change);
     };
-  }, [refresh, add]);
-  useEffect(() => {
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  }, [dark]);
+  }, [refreshAll, add]);
   useEffect(() => {
     let active = true;
     setDiff(undefined);
@@ -286,12 +310,6 @@ export function App() {
     settingsRevision.current++;
     setState((old) => (old ? { ...old, settings } : old));
   };
-  const setTheme = (theme: Theme) => {
-    void window.repopeek
-      .savePreferences({ theme })
-      .then(updateSettings)
-      .catch((error) => setError(errorMessage(error)));
-  };
   const selectRepository = (path: string) => {
     if (path === currentPath) return;
     setActiveRepository(path);
@@ -384,9 +402,12 @@ export function App() {
     try {
       const success = await mutate(action, true);
       if (success) {
-        setDetail((old) => (old?.path === path ? undefined : old));
-        setSources((old) => ({ ...old, [path]: undefined }));
+        if (kind !== 'fetch') {
+          setDetail((old) => (old?.path === path ? undefined : old));
+          setSources((old) => ({ ...old, [path]: undefined }));
+        }
         const messages: Record<GitOperation, string> = {
+          fetch: 'Fetch completato.',
           push: 'Push completato.',
           pull: 'Pull completato.',
           stash: 'Stash salvato.',
@@ -456,19 +477,24 @@ export function App() {
             <Icon name="branch" size={18} />
           </span>
           <strong>RepoPeek</strong>
-          <span className="version">LOCAL</span>
+          <span className="version" aria-label={`Versione ${version}`}>
+            v{version}
+          </span>
         </div>
         <div className="titlebar-right">
-          <select aria-label="Tema" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-            <option value="system">Sistema</option>
-            <option value="dark">Scuro</option>
-            <option value="light">Chiaro</option>
-          </select>
+          <HostIndicators onOpen={setServer} />
+          <button
+            className="monitor-button open-servers"
+            onClick={() => setServer('auto')}
+            aria-haspopup="dialog"
+          >
+            <Icon name="server" size={15} /> Server
+          </button>
           <button
             className={`refresh-button ${refreshing ? 'is-refreshing' : ''}`}
-            onClick={() => void refresh()}
+            onClick={() => refreshAll('manual')}
             disabled={refreshing}
-            title="Aggiorna tutti i repository (⌘R)"
+            title="Aggiorna repository e server configurati (⌘R)"
           >
             <Icon name="refresh" />
             {refreshing ? 'Aggiornamento…' : 'Aggiorna'}
@@ -529,6 +555,11 @@ export function App() {
                     gitOperation && gitOperation.path === currentPath ? gitOperation.kind : undefined
                   }
                   message={gitMessage && gitMessage.path === currentPath ? gitMessage.text : undefined}
+                  onFetch={() =>
+                    void runGitOperation(current.repository.path, 'fetch', () =>
+                      window.repopeek.fetch(current.repository.path),
+                    )
+                  }
                   onPush={() =>
                     void runGitOperation(current.repository.path, 'push', () =>
                       window.repopeek.push(current.repository.path),
@@ -547,11 +578,14 @@ export function App() {
                 <div className="graph-container" hidden={!!visibleDetail}>
                   <CommitGraph
                     key={current.repository.path}
+                    openServer={setServer}
                     status={current}
                     refreshedAt={state.refreshedAt}
                     visible={!visibleDetail}
                     switchingDisabled={mutating || refreshing || pendingMoves.length > 0}
                     selected={source}
+                    onSelectedRow={setSelectedRow}
+                    onIndex={reconcileGraph}
                     onSelect={selectSource}
                     onLocal={() => selectSource()}
                     onSwitchBranch={(branch) =>
@@ -599,7 +633,7 @@ export function App() {
                       </div>
                     ) : selected && diff ? (
                       <Suspense fallback={<div className="empty">Caricamento diff…</div>}>
-                        <CodeDiff result={diff} file={selected.path} dark={dark} />
+                        <CodeDiff result={diff} file={selected.path} />
                       </Suspense>
                     ) : (
                       <div className="empty">
@@ -616,6 +650,7 @@ export function App() {
                 key={current.repository.path}
                 status={current}
                 commit={source}
+                graphRow={selectedRow}
                 selected={selected?.key}
                 mutating={mutating}
                 moving={pendingMoves.length > 0}
@@ -645,10 +680,13 @@ export function App() {
           {refreshing
             ? 'Aggiornamento in corso…'
             : state
-              ? `Aggiornato alle ${new Date(state.refreshedAt).toLocaleTimeString('it-IT')}`
+              ? `Repository locali aggiornati alle ${new Date(state.refreshedAt).toLocaleTimeString('it-IT')}`
               : ''}
         </span>
       </footer>
+      {server && (
+        <ServerDialog initial={server === 'auto' ? undefined : server} onClose={() => setServer(undefined)} />
+      )}
       {stashPath && state?.statuses.find((status) => status.repository.path === stashPath) && (
         <StashDialog
           key={stashPath}

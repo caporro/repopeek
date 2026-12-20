@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { native, getStatus } from './native';
-import type { StashEntry } from '../src/shared/types';
+import { getHistoryPage, native, getStatus } from './native';
+import { branchSync, graphLookup } from '../src/shared/graph-view';
+import type { CommitSummary, GraphIndex, StashEntry } from '../src/shared/types';
 const exec = promisify(execFile);
 const env = {
   ...process.env,
@@ -58,6 +59,9 @@ async function setup(t: TestContext) {
   await native('service', file, 'add', [work]);
   const call = <T = void>(method: string, ...args: unknown[]) =>
     native<T>('service', file, method, work, ...args);
+  const graph = () => native<GraphIndex>('getGraphIndex', { path: work });
+  const details = (...hashes: string[]) =>
+    native<CommitSummary[]>('graphCommitDetails', { path: work }, hashes);
   const peer = async () => {
     const directory = path.join(root, 'peer');
     await git(root, 'clone', remote, directory);
@@ -71,7 +75,7 @@ async function setup(t: TestContext) {
     await git(directory, 'commit', '-m', content.trim());
     return git(directory, 'rev-parse', 'HEAD');
   };
-  return { root, work, remote, file, call, peer, commit };
+  return { root, work, remote, file, call, peer, commit, graph, details };
 }
 
 test('push publishes only the current branch, establishes upstream, and ignores matching/mirror/tag defaults', async (t) => {
@@ -100,10 +104,89 @@ test('push respects a separate push remote without changing the pull upstream', 
   await git(f.work, 'remote', 'add', 'backup', backup);
   await git(f.work, 'config', 'branch.main.pushRemote', 'backup');
   const hash = await f.commit(f.work, 'fork update\n');
+  const graph = await f.graph();
+  assert.deepEqual(branchSync(graph, graphLookup(graph), 'main'), {
+    upstream: 'origin/main',
+    pushTarget: 'backup/main',
+    ahead: 1,
+    behind: 0,
+  });
   await f.call('push');
   assert.equal(await git(backup, 'rev-parse', 'main'), hash);
   assert.equal(await git(f.remote, 'rev-parse', 'main'), original);
   assert.equal(await git(f.work, 'config', 'branch.main.remote'), 'origin');
+  const [published, tracked] = await f.details(hash, original);
+  assert.deepEqual(published.remoteBranches, ['backup/main']);
+  assert.deepEqual(tracked.remoteBranches, ['origin/main']);
+});
+
+test('fetch exposes a 2/3 divergence in the graph without touching HEAD, index or working files', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  const peer = await f.peer();
+  await f.commit(f.work, 'Local one\n');
+  const local = await f.commit(f.work, 'Local two\n');
+  await f.commit(peer, 'Remote one\n');
+  await f.commit(peer, 'Remote two\n');
+  const remote = await f.commit(peer, 'Remote three\n');
+  await git(peer, 'push', 'origin', 'main');
+
+  const before = await f.graph();
+  assert.equal(branchSync(before, graphLookup(before), 'main').behind, 0);
+  assert(!before.commits.some((c) => c.hash === remote));
+  await writeFile(path.join(f.work, 'file.txt'), 'staged\n');
+  await git(f.work, 'add', 'file.txt');
+  await writeFile(path.join(f.work, 'file.txt'), 'working\n');
+  await f.call('fetch');
+
+  const graph = await f.graph();
+  const lookup = graphLookup(graph);
+  assert.equal(graph.head, local);
+  assert.equal(lookup.tips.get('refs/remotes/origin/main'), remote);
+  const sync = branchSync(graph, lookup, 'main');
+  assert.equal(sync.ahead, 2);
+  assert.equal(sync.behind, 3);
+  assert.equal(
+    await git(f.work, 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}'),
+    `${sync.ahead}\t${sync.behind}`,
+  );
+  const page = await getHistoryPage({ path: f.work });
+  assert.deepEqual(
+    graph.commits,
+    page.commits.map(({ changes, body, files, ...meta }) => meta),
+  );
+  assert.deepEqual(
+    await f.details(remote, local),
+    [remote, local].map((hash) => page.commits.find((c) => c.hash === hash)),
+  );
+  assert.equal(await git(f.work, 'show', ':file.txt'), 'staged');
+  assert.equal(await readFile(path.join(f.work, 'file.txt'), 'utf8'), 'working\n');
+});
+
+test('fetch invalidates stale graph details after an upstream rewrite, even with a tag on the old tip', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  const base = await git(f.work, 'rev-parse', 'HEAD');
+  const peer = await f.peer();
+  const old = await f.commit(peer, 'Old tip\n');
+  await git(peer, 'push', 'origin', 'main');
+  await f.call('fetch');
+  await git(f.work, 'tag', 'saved-tip', old);
+  const [detail] = await f.details(old);
+  assert.deepEqual(detail.remoteBranches, ['origin/main']);
+  assert.deepEqual(detail.tags, ['saved-tip']);
+
+  await git(f.remote, 'update-ref', 'refs/heads/main', base, old);
+  await f.call('fetch');
+  const graph = await f.graph();
+  assert.deepEqual(
+    graph.commits.map((c) => c.hash),
+    [base],
+  );
+  assert.deepEqual(graph.commits[0].remoteBranches, ['origin/main']);
+  assert.equal(await git(f.work, 'rev-parse', 'saved-tip'), old);
+  await assert.rejects(f.details(base, old), /Commit non raggiungibile/);
+  assert.equal((await f.details(base))[0].hash, base);
 });
 
 test('pull rejects dirty files, then fast-forwards the configured branch despite rebase/autostash defaults', async (t) => {
@@ -145,13 +228,14 @@ test('divergent pull and rejected push preserve local HEAD, remote HEAD and the 
 
 test('operations reject unknown repositories, missing remotes/upstreams, detached HEAD and invalid stash inputs', async (t) => {
   const f = await setup(t);
-  for (const method of ['push', 'pull', 'stash', 'stashes', 'restoreStash'])
+  for (const method of ['fetch', 'push', 'pull', 'stash', 'stashes', 'restoreStash'])
     await assert.rejects(
       native('service', f.file, method, f.remote, 'value', true),
       /Repository non presente/,
     );
   await assert.rejects(f.call('pull'), /senza upstream/);
   await git(f.work, 'remote', 'remove', 'origin');
+  await assert.rejects(f.call('fetch'), /Nessun remoto configurato/);
   await assert.rejects(f.call('push'), /remoto univoco/);
   await writeFile(path.join(f.work, 'file.txt'), 'change\n');
   for (const message of ['x'.repeat(241), 'invalid\nmessage', '\0'])
