@@ -613,7 +613,7 @@ export function App() {
       setError(errorMessage(e));
     }
   };
-  const { counts, setTargets } = useProjectCounts(state);
+  const { counts, sidebarCounts, setTargets } = useProjectCounts(state);
   const [integrationRoot, setIntegrationRoot] = useState<string>();
   const dirtyCount = rootStatuses.filter(
     (s) => counts[s.repository.path]?.files || s.state === 'dirty',
@@ -693,7 +693,7 @@ export function App() {
         <main className="workspace" aria-label="Repository selezionato">
           <RepositorySidebar
             statuses={rootStatuses}
-            counts={counts}
+            counts={sidebarCounts}
             worktrees={state.worktrees}
             selectedRoot={currentRoot}
             onOpen={(root, path) => void openTree(root, path)}

@@ -359,6 +359,51 @@
     const graphScroll = document.querySelector('.graph-scroll');
     const shownCommits = (count) => rows().length === count && !document.querySelector('.history-loading');
     await wait(() => shownCommits(40), '40 commit al primo caricamento');
+    {
+      const other = document.querySelector('.repo-strip:not(.selected)');
+      await wait(
+        () => card.querySelector('.project-base') && other.querySelector('.project-outgoing'),
+        'conteggi iniziali dei due repository',
+      );
+      const fastCounts = card.querySelector('.project-state');
+      const slowCounts = other.querySelector('.project-state');
+      const previous = slowCounts.textContent;
+      const inventory = api.inventory;
+      let release;
+      const slow = new Promise((resolve) => {
+        release = resolve;
+      });
+      api.inventory = async (path) => {
+        const result = await inventory(path);
+        if (path === second) await slow;
+        result.refs.unshift([
+          'refs/tags/v9.9.9',
+          result.refs.find(([ref]) => ref === 'refs/heads/main')[1],
+          '',
+        ]);
+        return result;
+      };
+      try {
+        await window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+          event: 'repopeek:refocused',
+          payload: null,
+        });
+        const updated = (row) => row.querySelector('.project-base')?.textContent.includes('v9.9.9');
+        await wait(() => updated(card), 'nuovo conteggio del primo repository');
+        check(
+          'Al ritorno in primo piano il repository lento conserva colore e conteggi',
+          fastCounts.isConnected &&
+            slowCounts.isConnected &&
+            other.querySelector('.repo-name.ahead') &&
+            slowCounts.textContent === previous,
+        );
+        release();
+        await wait(() => updated(other), 'nuovo conteggio del secondo repository');
+      } finally {
+        release();
+        api.inventory = inventory;
+      }
+    }
     graphScroll.scrollTop = graphScroll.scrollHeight;
     await wait(() => shownCommits(60), 'caricamento automatico allo scorrimento');
     // The new bottom is outside the observed region until the user scrolls again.

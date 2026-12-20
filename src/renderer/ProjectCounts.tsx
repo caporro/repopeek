@@ -24,11 +24,15 @@ function readTargets(path: string): string[] | undefined {
 
 // Each loaded inventory has a single cached result. Refreshing another project
 // or repainting a server indicator must not walk its commit graph again.
-function counter(record: Inventory, trees: Worktree[], path: string) {
+function counter(record: Inventory, trees: Worktree[], path: string, revision: string) {
   const saved = readTargets(path);
   let previous: { key: string; value: Summary } | undefined;
   return {
     record,
+    revision,
+    get summary() {
+      return previous?.value;
+    },
     read(files: Inventory['files'], production?: Production, targets = saved) {
       const key = JSON.stringify([files, production, targets]);
       if (previous?.key === key) return previous.value;
@@ -51,15 +55,18 @@ export function useProjectCounts(state?: AppState) {
   }
   const revision = state?.refreshedAt;
   useEffect(() => {
+    if (!state) return;
     let cancelled = false;
-    const queue = state?.settings.repositories.map((r) => r.path) ?? [];
-    setData({});
+    const queue = state.settings.repositories.map((r) => r.path);
+    const paths = new Set(queue);
+    setData((prev) => Object.fromEntries(Object.entries(prev).filter(([path]) => paths.has(path))));
+    const { worktrees, refreshedAt } = state;
     async function load() {
       while (!cancelled && queue.length) {
         const path = queue.shift()!;
         const result = await window.repopeek.inventory(path).catch(() => null);
-        const trees = state?.worktrees[path];
-        const entry = result && trees ? counter(result, trees, path) : null;
+        const trees = worktrees[path];
+        const entry = result && trees ? counter(result, trees, path, refreshedAt) : null;
         if (!cancelled) setData((prev) => ({ ...prev, [path]: entry }));
       }
     }
@@ -71,11 +78,18 @@ export function useProjectCounts(state?: AppState) {
   }, [revision]);
   const fresh4 = isFresh(wn4.received),
     fresh5 = isFresh(wn5.received);
-  const counts = useMemo(() => {
+  const { counts, sidebarCounts } = useMemo(() => {
     const result: Record<string, Summary | null> = {};
+    const previous: Record<string, Summary> = {};
     if (state)
       for (const { path } of state.settings.repositories) {
         const entry = data[path];
+        // Only the sidebar may reuse an earlier summary. Never combine an old
+        // commit graph with file counts from the new refresh.
+        if (entry && entry.revision !== state.refreshedAt) {
+          if (entry.summary && state.worktrees[path]?.length) previous[path] = entry.summary;
+          continue;
+        }
         const record = entry?.record;
         if (!record || !entry) {
           if (entry === null) result[path] = null;
@@ -103,9 +117,9 @@ export function useProjectCounts(state?: AppState) {
           preferences[path],
         );
       }
-    return result;
+    return { counts: result, sidebarCounts: { ...previous, ...result } };
   }, [data, state, wn4, wn5, fresh4, fresh5, preferences]);
-  return { counts, setTargets };
+  return { counts, sidebarCounts, setTargets };
 }
 
 export function WorktreePending({ pending: p }: { pending?: Pending }) {
