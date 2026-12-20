@@ -1,3 +1,4 @@
+import { unmergedBranches, type IntegrationSummary } from './unmerged';
 import type { Worktree } from './types';
 import { availableTrees } from './worktree-tabs';
 
@@ -25,6 +26,7 @@ export type Baseline = {
   stale?: boolean;
 };
 export type Summary = {
+  integration: IntegrationSummary;
   bases: Baseline[];
   other: number;
   local: number;
@@ -95,7 +97,12 @@ export function outgoingGroups({ refs, trees, commits }: Outgoing) {
 
 // Git supplies children before parents. Sets of commit IDs keep overlapping
 // local branches, remote tips and merge parents from counting a commit twice.
-export function projectCounts(data: Inventory, trees: Worktree[], production?: Production): Summary {
+export function projectCounts(
+  data: Inventory,
+  trees: Worktree[],
+  production?: Production,
+  targets?: string[],
+): Summary {
   const graph = new Map<string, string[]>();
   for (const row of data.topology.trim().split('\n')) {
     const [sha, ...parents] = row.split(' ');
@@ -123,6 +130,7 @@ export function projectCounts(data: Inventory, trees: Worktree[], production?: P
   const local = history(working, remoteHistory);
   const reachable = new Set([...remoteHistory, ...local]);
   const summary: Summary = {
+    integration: unmergedBranches(data, graph, remoteHistory, targets),
     bases: [],
     other: 0,
     files: 0,

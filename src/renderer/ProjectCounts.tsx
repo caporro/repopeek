@@ -12,16 +12,27 @@ import { machines, useSnapshot } from './remote-data';
 import { Icon } from './ui';
 import './ProjectCounts.css';
 
+const targetsKey = (path: string) => 'repopeek.integrationTargets.' + path;
+function readTargets(path: string): string[] | undefined {
+  try {
+    const value = JSON.parse(localStorage.getItem(targetsKey(path)) || 'null');
+    if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return value;
+  } catch {
+    /* Use the default targets when storage is unavailable. */
+  }
+}
+
 // Each loaded inventory has a single cached result. Refreshing another project
 // or repainting a server indicator must not walk its commit graph again.
-function counter(record: Inventory, trees: Worktree[]) {
+function counter(record: Inventory, trees: Worktree[], path: string) {
+  const saved = readTargets(path);
   let previous: { key: string; value: Summary } | undefined;
   return {
     record,
-    read(files: Inventory['files'], production?: Production) {
-      const key = JSON.stringify([files, production]);
+    read(files: Inventory['files'], production?: Production, targets = saved) {
+      const key = JSON.stringify([files, production, targets]);
       if (previous?.key === key) return previous.value;
-      const value = projectCounts({ ...record, files }, trees, production);
+      const value = projectCounts({ ...record, files }, trees, production, targets);
       previous = { key, value };
       return value;
     },
@@ -32,6 +43,12 @@ export function useProjectCounts(state?: AppState) {
   const wn4 = useSnapshot(machines.wn4),
     wn5 = useSnapshot(machines.wn5);
   const [data, setData] = useState<Record<string, ReturnType<typeof counter> | null>>({});
+  const [preferences, setPreferences] = useState<Record<string, string[]>>({});
+  function setTargets(path: string, targets: string[]) {
+    if (targets.length) localStorage.setItem(targetsKey(path), JSON.stringify(targets));
+    else localStorage.removeItem(targetsKey(path));
+    setPreferences((prev) => ({ ...prev, [path]: targets }));
+  }
   const revision = state?.refreshedAt;
   useEffect(() => {
     let cancelled = false;
@@ -42,7 +59,7 @@ export function useProjectCounts(state?: AppState) {
         const path = queue.shift()!;
         const result = await window.repopeek.inventory(path).catch(() => null);
         const trees = state?.worktrees[path];
-        const entry = result && trees ? counter(result, trees) : null;
+        const entry = result && trees ? counter(result, trees, path) : null;
         if (!cancelled) setData((prev) => ({ ...prev, [path]: entry }));
       }
     }
@@ -54,7 +71,7 @@ export function useProjectCounts(state?: AppState) {
   }, [revision]);
   const fresh4 = isFresh(wn4.received),
     fresh5 = isFresh(wn5.received);
-  return useMemo(() => {
+  const counts = useMemo(() => {
     const result: Record<string, Summary | null> = {};
     if (state)
       for (const { path } of state.settings.repositories) {
@@ -83,10 +100,12 @@ export function useProjectCounts(state?: AppState) {
             version: prod.container.version,
             stale: !!prod.error || !isFresh(prod.received),
           },
+          preferences[path],
         );
       }
     return result;
-  }, [data, state, wn4, wn5, fresh4, fresh5]);
+  }, [data, state, wn4, wn5, fresh4, fresh5, preferences]);
+  return { counts, setTargets };
 }
 
 export function WorktreePending({ pending: p }: { pending?: Pending }) {
@@ -125,14 +144,21 @@ export function WorktreePending({ pending: p }: { pending?: Pending }) {
 export function ProjectState({
   summary: s,
   onOutgoing,
+  onUnmerged,
   disabled,
 }: {
   summary?: Summary | null;
   onOutgoing: () => void;
+  onUnmerged: () => void;
   disabled: boolean;
 }) {
   if (!s) return <div className="project-empty">{s === null ? 'Conteggi non disponibili' : 'Calcolo…'}</div>;
+  const { ready, groups, targets, total } = s.integration;
+  const branchTitle = ready
+    ? groups.length + ' branch da integrare · ' + total + ' commit distinti fuori da ' + targets.join(' e ')
+    : 'Scegli i branch di destinazione';
   const title = [
+    branchTitle,
     s.local + ' commit locali assenti da tutti i remoti conosciuti',
     s.files + ' file da committare nei worktree',
     s.incomplete && 'Conteggio file incompleto',
@@ -178,6 +204,17 @@ export function ProjectState({
         {!s.bases.length && <span className="release-empty">Nessun tag</span>}
       </div>
       <span className="pending-counts" aria-label={title}>
+        <button
+          className="project-unmerged"
+          aria-haspopup="dialog"
+          aria-label={branchTitle}
+          title={branchTitle}
+          disabled={disabled}
+          onClick={onUnmerged}
+        >
+          <Icon name="branch" size={13} />
+          {ready ? groups.length : '?'}
+        </button>
         {s.local ? (
           <button
             className="out project-outgoing"

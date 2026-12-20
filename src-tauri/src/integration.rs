@@ -32,6 +32,7 @@ pub struct Preview {
     commits: Vec<(String, String)>,
     files: Vec<String>,
     conflicts: Vec<String>,
+    equivalent: Option<Vec<String>>,
     fast_forward: bool,
     own: usize,
     blocker: Option<String>,
@@ -278,6 +279,19 @@ pub fn preview(repo: &Repository, source: Source, target: String) -> Result<Prev
         .map(|sha| count(&format!("{target_hash}..{sha}")))
         .transpose()?
         .unwrap_or(0);
+    // Patch identity is advisory. A failed comparison must not block a merge.
+    let equivalent = if fast_forward || commits.is_empty() {
+        Some(vec![])
+    } else {
+        git(root, &["cherry", "--abbrev=64", &target_hash, &source.hash])
+            .ok()
+            .map(|raw| {
+                text(&raw)
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("- ").map(str::to_owned))
+                    .collect()
+            })
+    };
     let plan = Plan {
         source,
         target,
@@ -292,6 +306,7 @@ pub fn preview(repo: &Repository, source: Source, target: String) -> Result<Prev
         commits,
         files,
         conflicts,
+        equivalent,
         fast_forward,
         own,
         blocker,

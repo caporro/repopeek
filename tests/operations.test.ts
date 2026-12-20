@@ -901,3 +901,17 @@ test('resolving a conflict with our original file still allows completing the me
   assert.equal(await git(f.work, 'show', '-s', '--format=%P', 'HEAD'), before + ' ' + hash);
   assert.equal(await f.call('mergeHead'), null);
 });
+
+test('merge preview distinguishes equivalent patches and a net zero merge from ancestry', async (t) => {
+  const f = await setup(t);
+  await git(f.work, 'switch', '-c', 'topic');
+  const hash = await f.commit(f.work, 'content from topic');
+  await git(f.work, 'switch', 'main');
+  await git(f.work, 'cherry-pick', '--no-commit', hash);
+  await git(f.work, 'commit', '-m', 'same patch under another name');
+  const preview = await f.call<MergePreview>('previewMerge', { hash, reference: 'refs/heads/topic' }, 'main');
+  assert.deepEqual(preview.equivalent, [hash]);
+  assert.equal(preview.commits.length, 1);
+  assert.deepEqual(preview.files, []);
+  assert.equal(preview.plan.conflict, false);
+});

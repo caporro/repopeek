@@ -49,6 +49,8 @@ export function CommitGraph({
   status,
   all,
   project,
+  onlyTopics,
+  setOnlyTopics,
   onWip,
   openServer,
   refreshedAt,
@@ -66,6 +68,8 @@ export function CommitGraph({
   status: RepositoryOverview;
   all: boolean;
   project?: Summary | null;
+  onlyTopics: boolean;
+  setOnlyTopics: (value: boolean) => void;
   onWip: (path: string) => void;
   openServer: (host: Host) => void;
   refreshedAt: string;
@@ -89,7 +93,24 @@ export function CommitGraph({
   const lookup = useMemo(() => graphLookup(index), [index]);
   const versions = useVersions(index.githubRepo);
   const { layout, update } = useGraphLayout(path);
-  const [filters, setFilters] = useState(noFilters);
+  const [manual, setFilters] = useState(noFilters);
+  const integration = project?.integration;
+  const topicMode = onlyTopics && !!integration?.ready;
+  const filters = useMemo(
+    () => (topicMode ? { hidden: [], solo: integration.solo } : manual),
+    [topicMode, integration, manual],
+  );
+  const topicCounts = useMemo(
+    () =>
+      topicMode
+        ? new Map(
+            integration.groups.flatMap((group) =>
+              group.refs.map((ref) => [ref, group.commits.length] as const),
+            ),
+          )
+        : undefined,
+    [topicMode, integration],
+  );
   const [highlight, setHighlight] = useState<string>();
   const [jumpTo, setJumpTo] = useState<string>();
   const [limit, setLimit] = useState(initialCount);
@@ -221,7 +242,10 @@ export function CommitGraph({
   function jump(hash: string) {
     cancelCenter();
     if (!lookup.byHash.has(hash)) return;
-    if (!commits.some((c) => c.hash === hash)) setFilters(noFilters);
+    if (!commits.some((c) => c.hash === hash)) {
+      setOnlyTopics(false);
+      setFilters(noFilters);
+    }
     setJumpTo(hash);
   }
   function center(position: number) {
@@ -247,9 +271,16 @@ export function CommitGraph({
     void details.choose(lookup.byHash.get(jumpTo)!);
   }, [jumpTo, loading, visible, limit, commits, lookup, offset, offsets]);
 
-  function filter(hidden: string[], solo: string[]) {
+  useLayoutEffect(() => {
+    if (!topicMode || !scroll.current) return;
+    scroll.current.scrollTop = 0;
+    setHighlight(undefined);
+    setJumpTo(undefined);
+  }, [topicMode]);
+  function filter(hidden: string[], solo: string[], topics = false) {
+    setOnlyTopics(topics);
     const next = { hidden, solo };
-    setFilters(next);
+    setFilters(topics ? noFilters : next);
     setHighlight(undefined);
     setJumpTo(undefined);
     details.cancel();
@@ -312,6 +343,9 @@ export function CommitGraph({
         hidden={filters.hidden}
         solo={filters.solo}
         onJump={jump}
+        topicMode={topicMode}
+        topicCount={integration?.ready ? integration.groups.length : undefined}
+        onTopics={() => filter([], topicMode ? [] : (integration?.solo ?? []), !topicMode)}
         onFilter={filter}
         onPin={pinBranch}
       />
@@ -451,6 +485,7 @@ export function CommitGraph({
                 />
                 {commit ? (
                   <RowRefs
+                    topicCounts={topicCounts}
                     badges={badges}
                     onPin={pinBranch}
                     occupied={occupied}

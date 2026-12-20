@@ -141,3 +141,49 @@
 .outgoing-dialog footer p {
   margin-right: auto;
 }
+.pending-counts .project-unmerged {
+  color: var(--purple);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  margin: -3px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.pending-counts .project-unmerged:hover {
+  background: color-mix(in srgb, var(--purple) 16%, transparent);
+}
+.topic-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.topic-heading strong,
+.topic-list h3 strong,
+.topic-list h3 svg,
+.topic-list .topic-covered {
+  color: var(--purple);
+}
+.topic-list h3 strong,
+.topic-list time {
+  flex: none;
+  font-size: 11px;
+}
+.topic-list time {
+  color: var(--muted);
+  font-weight: 400;
+  margin-left: auto;
+}
+.topic-list .merge-ok {
+  color: var(--green);
+}
+.topic-targets label.tree-track {
+  margin: 0;
+  padding: 6px;
+}
+.topic-targets label:hover {
+  background: var(--hover);
+}

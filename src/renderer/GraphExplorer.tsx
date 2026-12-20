@@ -5,6 +5,9 @@ import { Icon } from './ui';
 import './GraphExplorer.css';
 
 type Props = {
+  topicMode: boolean;
+  topicCount?: number;
+  onTopics: () => void;
   commits: GraphCommitMeta[];
   head?: string;
   pinned?: string;
@@ -303,7 +306,9 @@ export function GraphExplorer(props: Props) {
         onClick={() => setOpen(!open)}
       >
         <Icon name="branch" size={14} />
-        {count ? (
+        {props.topicMode ? (
+          <strong>Da integrare · {props.topicCount}</strong>
+        ) : count ? (
           <strong>{solo.length ? 'Solo ' + solo.length : 'Nascosti ' + hidden.length}</strong>
         ) : (
           'Branch e tag'
@@ -324,6 +329,19 @@ export function GraphExplorer(props: Props) {
             }
           }}
         >
+          <button
+            type="button"
+            className="graph-topics"
+            disabled={props.topicCount === undefined}
+            aria-pressed={props.topicMode}
+            onClick={() => {
+              props.onTopics();
+              close();
+            }}
+          >
+            <Icon name="branch" size={14} /> Solo branch da integrare{' '}
+            {props.topicCount !== undefined && ' · ' + props.topicCount}
+          </button>
           <References
             {...props}
             refs={refs}

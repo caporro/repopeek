@@ -115,9 +115,11 @@ export function App() {
     linked.current?.path === currentPath && linked.current ? linked.current.root : currentPath;
   const trees = currentRoot ? (state?.worktrees[currentRoot] ?? []) : [];
   const all = !!currentRoot && allRoot === currentRoot && availableTrees(trees).length > 1;
+  const [activeGraph, setActiveGraph] = useState<{ path: string; byHash: GraphLookup['byHash'] }>();
   const reconcileGraph = useCallback(
     (byHash: GraphLookup['byHash']) => {
       if (!currentPath) return;
+      setActiveGraph({ path: currentPath, byHash });
       setSources((previous) => {
         const old = previous[currentPath];
         if (!old) return previous;
@@ -611,7 +613,8 @@ export function App() {
       setError(errorMessage(e));
     }
   };
-  const counts = useProjectCounts(state);
+  const { counts, setTargets } = useProjectCounts(state);
+  const [integrationRoot, setIntegrationRoot] = useState<string>();
   const dirtyCount = rootStatuses.filter(
     (s) => counts[s.repository.path]?.files || s.state === 'dirty',
   ).length;
@@ -695,7 +698,7 @@ export function App() {
             selectedRoot={currentRoot}
             onOpen={(root, path) => void openTree(root, path)}
             onManage={(root, action) => {
-              if (action.type === 'outgoing' && root !== currentRoot)
+              if ((action.type === 'outgoing' || action.type === 'unmerged') && root !== currentRoot)
                 void openTree(root, tabs.restore(root, state.worktrees[root]), 'restore', action);
               else showPopup(action, root);
             }}
@@ -758,6 +761,8 @@ export function App() {
                     key={JSON.stringify([current.repository.path, all])}
                     all={all}
                     project={counts[currentRoot!]}
+                    onlyTopics={integrationRoot === currentRoot}
+                    setOnlyTopics={(value) => setIntegrationRoot(value ? currentRoot : undefined)}
                     onWip={(path) => void openTree(currentRoot!, path, 'wip')}
                     openServer={setServer}
                     status={current}
@@ -869,6 +874,14 @@ export function App() {
           mutate={mutate}
           key={popup.action.type === 'outgoing' ? state.refreshedAt : popup.action.type}
           popup={popup.action}
+          project={counts[popup.root]}
+          graph={activeGraph && activeGraph.path === currentPath ? activeGraph.byHash : undefined}
+          setTargets={(targets) => setTargets(popup.root, targets)}
+          showGraph={() => {
+            setDetail(undefined);
+            setIntegrationRoot(popup.root);
+            showPopup();
+          }}
           root={popup.root}
           path={currentPath}
           currentBranch={current?.branch ?? ''}

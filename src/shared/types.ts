@@ -122,6 +122,7 @@ export type MergePreview = {
   commits: [string, string][];
   files: string[];
   conflicts: string[];
+  equivalent: string[] | null;
   fastForward: boolean;
   own: number;
   blocker: string | null;

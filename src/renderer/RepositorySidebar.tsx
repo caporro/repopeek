@@ -263,6 +263,9 @@ export function RepositorySidebar({
                     <ProjectState
                       summary={summary}
                       disabled={mutating}
+                      onUnmerged={() =>
+                        onManage(repo.path, { type: 'unmerged', name: displayName(repo) || repo.path })
+                      }
                       onOutgoing={() =>
                         onManage(repo.path, { type: 'outgoing', name: displayName(repo) || repo.path })
                       }

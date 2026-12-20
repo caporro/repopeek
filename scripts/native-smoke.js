@@ -797,6 +797,68 @@
         'Commit unici su più branch e file separati dal tag',
         card.querySelector('.pending-counts .files')?.textContent === '✎2',
       );
+      const topics = () => card.querySelector('.project-unmerged');
+      check('Il progetto conta un branch fuori da main', topics()?.textContent.trim() === '1');
+      topics().click();
+      const topic = await wait(() => node('.topic-list section'), 'pannello branch da integrare');
+      await wait(
+        () => topic.textContent.includes('Incompatible change') && !topic.querySelector('[role=status]'),
+        'titolo e simulazione',
+      );
+      check(
+        'Anteprima del branch da integrare',
+        topic.textContent.includes('feature/incompatible') &&
+          topic.textContent.includes('Solo locale') &&
+          topic.textContent.includes('Senza worktree') &&
+          (topic.textContent.includes('Conflitti previsti') ||
+            topic.textContent.includes('Nessun conflitto')) &&
+          button('Confronta') &&
+          button('Merge…'),
+      );
+      await click('Confronta');
+      await wait(() => node('.merge-form select')?.value === 'main', 'confronto dei branch da integrare');
+      check(
+        'Il pannello apre il confronto senza eseguire il merge',
+        node('.merge-form h2').textContent.includes('feature/incompatible → main') &&
+          !button('Conferma merge'),
+      );
+      await click('Annulla');
+      await wait(() => !node('.tree-dialog'), 'uscita dal confronto');
+      topics().click();
+      await click('Configura…');
+      const alternative = await wait(
+        () =>
+          [...document.querySelectorAll('.topic-targets label')].find((el) =>
+            el.textContent.includes('feature/incompatible'),
+          ),
+        'seconda destinazione',
+      );
+      alternative.querySelector('input').click();
+      await click('Salva');
+      await wait(() => topics().textContent === '0', 'due destinazioni');
+      check(
+        'Destinazioni salvate per progetto',
+        JSON.parse(localStorage.getItem('repopeek.integrationTargets.' + first)).includes(
+          'feature/incompatible',
+        ),
+      );
+      await click('Configura…');
+      await click('Ripristina predefiniti');
+      await click('Mostra nel grafo');
+      await wait(() => node('.graph-filter-reset') && node('.topic-count'), 'filtro branch da integrare');
+      check(
+        'Solo i branch da integrare e le destinazioni nel grafo',
+        !node('[data-branch="feature/preview"]') &&
+          node('[data-branch="main"]') &&
+          node('[data-branch="feature/incompatible"] .topic-count')?.textContent === '+1',
+      );
+      node('.graph-filter-reset').click();
+      await wait(() => node('[data-branch="feature/preview"]'), 'ripristino grafo completo');
+      node('.graph-explorer-toggle').click();
+      (await wait(() => node('.graph-topics'), 'filtro dal menu dei riferimenti')).click();
+      await wait(() => node('.graph-filter-reset') && node('.topic-count'), 'filtro attivo dal menu');
+      node('.graph-filter-reset').click();
+      await wait(() => node('[data-branch="feature/preview"]'), 'ripristino dopo il filtro dal menu');
       card.querySelector('.project-outgoing').click();
       const local = await wait(() => node('.outgoing-list section'), 'branch rimasto locale');
       check(

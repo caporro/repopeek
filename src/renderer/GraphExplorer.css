@@ -169,3 +169,8 @@
     max-width: 84px;
   }
 }
+.graph-row .topic-count {
+  flex: none;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}

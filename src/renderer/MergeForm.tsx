@@ -204,6 +204,7 @@ export function MergeForm({
               {preview.commits.map(([sha, title]) => (
                 <div key={sha}>
                   <code>{sha.slice(0, 8)}</code> {title}
+                  {preview.equivalent?.includes(sha) && ' · Patch equivalente nella cronologia di ' + target}
                 </div>
               ))}
             </div>
@@ -231,6 +232,11 @@ export function MergeForm({
             <p className="merge-ok">
               Nessun conflitto previsto ·{' '}
               {preview.fastForward ? 'Fast-forward possibile' : 'Storie divergenti'}
+            </p>
+          )}
+          {!!preview.commits.length && !plan.conflict && !preview.files.length && (
+            <p className="caution">
+              Il merge non cambierebbe i file di {target}. Possibile squash o modifiche già presenti.
             </p>
           )}
           {preview.blocker && <p className="caution">Merge bloccato · {preview.blocker}</p>}

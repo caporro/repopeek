@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Checkout, Management, PushPlan, Worktree } from '../shared/types';
 import { WorktreePending } from './ProjectCounts';
-import type { Pending } from '../shared/project-counts';
+import { BranchPanel } from './BranchPanel';
+import type { Pending, Summary } from '../shared/project-counts';
 import { Icon } from './ui';
 import { IgnoredFiles, useRemovalReview } from './IgnoredFiles';
 import { MergeForm } from './MergeForm';
@@ -10,6 +11,7 @@ import './Worktrees.css';
 
 export type Point = { hash: string; kind: 'remote' | 'branch' | 'tag' | 'commit'; name: string };
 export type Popup =
+  | { type: 'unmerged'; name: string }
   | { type: 'outgoing'; name: string }
   | { type: 'integrate'; point: Point; branches: string[]; compare: boolean }
   | { type: 'abort'; expected: string; head: string }
@@ -101,6 +103,10 @@ export function TreeList({
 }
 
 interface Props {
+  graph?: import('../shared/graph-view').GraphLookup['byHash'];
+  project?: Summary | null;
+  setTargets: (targets: string[]) => void;
+  showGraph: () => void;
   mutate: (action: () => Promise<unknown>, refreshOnError?: boolean) => Promise<boolean>;
   popup: Popup;
   root: string;
@@ -159,7 +165,9 @@ export function WorktreeActions(props: Props) {
   const close = () => show();
   return (
     <dialog
-      className={popup.type === 'outgoing' ? 'tree-dialog outgoing-dialog' : 'tree-dialog'}
+      className={
+        popup.type === 'unmerged' || popup.type === 'outgoing' ? 'tree-dialog outgoing-dialog' : 'tree-dialog'
+      }
       ref={dialog}
       onCancel={(e) => {
         e.preventDefault();
@@ -167,6 +175,7 @@ export function WorktreeActions(props: Props) {
       }}
       aria-labelledby="tree-title"
     >
+      {popup.type === 'unmerged' && <BranchPanel {...props} name={popup.name} close={close} />}
       {popup.type === 'outgoing' && <OutgoingPanel {...props} name={popup.name} close={close} />}
       {popup.type === 'integrate' && (
         <MergeForm {...props} popup={popup} sourceRef={reference(popup.point)} close={close} />

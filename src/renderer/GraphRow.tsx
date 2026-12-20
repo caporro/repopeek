@@ -96,6 +96,7 @@ export function BranchPin({
 }
 
 interface RefsProps {
+  topicCounts?: Map<string, number>;
   badges: BranchBadge[];
   occupied: Map<string, string>;
   head: boolean;
@@ -104,7 +105,7 @@ interface RefsProps {
   highlight: (active: boolean) => void;
 }
 
-export function RowRefs({ badges, occupied, head, onPin, onSwitch, highlight }: RefsProps) {
+export function RowRefs({ topicCounts, badges, occupied, head, onPin, onSwitch, highlight }: RefsProps) {
   return (
     <span className="graph-refs">
       {head && !badges.some((b) => b.current) && (
@@ -120,7 +121,9 @@ export function RowRefs({ badges, occupied, head, onPin, onSwitch, highlight }: 
             item.kind === 'branch' ? 'Branch locale' : item.kind === 'remote' ? 'Branch remoto' : 'Tag';
           const pinned = item.pinned ? item : item.remote?.pinned ? item.remote : undefined;
           const ref = (item.kind === 'branch' ? 'refs/heads/' : 'refs/remotes/') + item.name;
+          const pending = item.kind !== 'tag' && topicCounts?.get(ref);
           const title = [
+            pending && pending + ' commit fuori dalle destinazioni',
             kind + ' ' + item.name,
             item.remote && 'Allineato a ' + item.remote.name,
             item.current && 'HEAD',
@@ -173,6 +176,7 @@ export function RowRefs({ badges, occupied, head, onPin, onSwitch, highlight }: 
                 {item.current && <Icon name="check" size={12} />}
                 <Icon name={item.kind === 'branch' ? 'local' : item.kind} size={12} />
                 <span>{item.name}</span>
+                {!!pending && <b className="topic-count">+{pending}</b>}
               </button>
             </span>
           );

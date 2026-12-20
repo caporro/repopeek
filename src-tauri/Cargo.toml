@@ -1,6 +1,6 @@
 [package]
 name = "repopeek"
-version = "0.4.7"
+version = "0.4.8"
 description = "Controllo repository Git, staging e commit. Locale, macOS."
 edition = "2021"
 default-run = "repopeek"
