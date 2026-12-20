@@ -275,6 +275,47 @@ test('unstages a new file before the first commit without touching its contents'
   assert.equal(status.changes[0].kind, 'untracked');
   assert.equal(await readFile(path.join(root, 'first.txt'), 'utf8'), 'preserved\n');
 });
+test('commit validates UTF-16 length before writing and keeps later edits out of HEAD', async (t) => {
+  const root = await fixture(t);
+  const repo = { path: root };
+  const file = path.join(root, 'draft.txt');
+  await writeFile(file, 'original\n');
+  await commit(root);
+  const head = await git(root, 'rev-parse', 'HEAD');
+  await writeFile(file, 'ready\n');
+  await assert.rejects(commitStaged(repo, 'Nothing staged'), /Non ci sono modifiche nello staging/);
+  await stage(repo);
+  await writeFile(file, 'later\n');
+  const limit = 'a'.repeat(9998) + '📝';
+  for (const invalid of ['  \n ', limit + 'b']) {
+    await assert.rejects(commitStaged(repo, invalid), /messaggio di commit valido/);
+    assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
+    assert.equal(await git(root, 'show', ':draft.txt'), 'ready\n');
+    assert.equal(await readFile(file, 'utf8'), 'later\n');
+  }
+  await commitStaged(repo, limit);
+  assert.equal(await git(root, 'log', '-1', '--format=%s'), limit + '\n');
+  assert.equal(await git(root, 'show', 'HEAD:draft.txt'), 'ready\n');
+  assert.equal(await readFile(file, 'utf8'), 'later\n');
+  assert.equal(await git(root, 'status', '--porcelain'), ' M draft.txt\n');
+});
+
+test('a stale staging target never stages another file or a similarly named folder', async (t) => {
+  const root = await fixture(t);
+  await mkdir(path.join(root, 'src'));
+  await mkdir(path.join(root, 'src-old'));
+  await writeFile(path.join(root, 'src/a'), 'original\n');
+  await commit(root);
+  await writeFile(path.join(root, 'src/a'), 'staged\n');
+  await writeFile(path.join(root, 'src-old/a'), 'local only\n');
+  const target = { path: 'src', kind: 'directory' } as const;
+  await stage({ path: root }, target);
+  await assert.rejects(stage({ path: root }, target), /non presenta più modifiche/);
+  assert.equal(await git(root, 'diff', '--cached', '--name-only'), 'src/a\n');
+  assert.equal(await git(root, 'show', ':src/a'), 'staged\n');
+  assert.equal(await readFile(path.join(root, 'src-old/a'), 'utf8'), 'local only\n');
+});
+
 test('commits only staged changes with the supplied message', async (t) => {
   const root = await fixture(t);
   await writeFile(path.join(root, 'staged.txt'), 'old staged\n');
