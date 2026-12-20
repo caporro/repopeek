@@ -7,6 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod removal;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
@@ -251,7 +253,11 @@ pub fn checkout(repo: &Repository, request: Checkout) -> Result<Option<String>> 
 pub enum Management {
     Lock { tree: Worktree },
     Unlock { tree: Worktree },
-    Remove { tree: Worktree },
+    Remove {
+        tree: Worktree,
+        approval: Option<removal::Approval>,
+        active: Option<String>,
+    },
     Finder { tree: Worktree },
     Prune { trees: Vec<Worktree> },
 }
@@ -292,7 +298,7 @@ pub fn manage(repo: &Repository, action: Management) -> Result<()> {
         }
         Management::Lock { tree }
         | Management::Unlock { tree }
-        | Management::Remove { tree }
+        | Management::Remove { tree, .. }
         | Management::Finder { tree } => tree,
     };
     if !current.contains(tree) {
@@ -320,82 +326,18 @@ pub fn manage(repo: &Repository, action: Management) -> Result<()> {
         Management::Unlock { .. } => {
             git(root, &["worktree", "unlock", "--", path])?;
         }
-        Management::Remove { .. } => {
-            check_removal(repo, tree)?;
+        Management::Remove {
+            ref approval,
+            ref active,
+            ..
+        } => {
+            if active.as_deref() == Some(path) {
+                return Err(Error::new("Passa a un altro worktree prima di rimuoverlo."));
+            }
+            removal::check(repo, tree, approval.as_ref())?;
             git(root, &["worktree", "remove", "--", path])?;
         }
         _ => unreachable!(),
-    }
-    Ok(())
-}
-
-// Use exactly the same preflight in the dialog and immediately before removal.
-pub fn check_removal(repo: &Repository, tree: &Worktree) -> Result<()> {
-    let path = tree.path.as_str();
-    if tree.main {
-        return Err(Error::new(
-            "Git conserva il worktree principale del repository.",
-        ));
-    }
-    if tree.locked.is_some() {
-        return Err(Error::new(
-            "Worktree bloccato. Sbloccalo prima di rimuoverlo.",
-        ));
-    }
-    if Path::new(&repo.path).starts_with(path) {
-        return Err(Error::new(
-            "Cartella di riferimento del progetto. Gestiscila dal repository principale.",
-        ));
-    }
-    verify(&repo.path, path)?;
-    let status = worktree_status(&Repository {
-        path: path.into(),
-        name: None,
-    })?;
-    if status.state != "clean" {
-        return Err(Error::new(format!(
-            "Rimozione bloccata. Ci sono modifiche o file non tracciati da salvare ({}).",
-            status.changed_files
-        )));
-    }
-    let bytes = git(
-        path,
-        &[
-            "status",
-            "--porcelain",
-            "-z",
-            "--ignored=matching",
-            "--untracked-files=normal",
-            "--ignore-submodules=none",
-        ],
-    )?;
-    if !bytes.is_empty() {
-        let records = text(&bytes);
-        let ignored: Vec<_> = records
-            .split_terminator('\0')
-            .filter_map(|s| s.strip_prefix("!! "))
-            .collect();
-        if ignored.is_empty() {
-            return Err(Error::new(
-                "Rimozione bloccata. Il contenuto della cartella è cambiato.",
-            ));
-        }
-        if ignored.len() == 1 {
-            return Err(Error::new(format!("Rimozione bloccata. La cartella contiene un percorso ignorato che verrebbe eliminato ({})",ignored[0])));
-        }
-        let examples = ignored
-            .iter()
-            .take(3)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(", ");
-        let more = if ignored.len() > 3 { "…" } else { "" };
-        return Err(Error::new(format!("Rimozione bloccata. Git ignora {} percorsi che verrebbero eliminati, tra cui {examples}{more}",ignored.len())));
-    }
-    if tree.branch.is_none() && !contains(path, tree.head.as_deref().unwrap_or("HEAD"), true)? {
-        return Err(Error::new(
-            "Il commit detached non è salvato. Crea prima un branch.",
-        ));
     }
     Ok(())
 }

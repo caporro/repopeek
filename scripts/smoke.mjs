@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { watchFile, unwatchFile, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn, spawnSync, execFile } from 'node:child_process';
@@ -29,6 +30,8 @@ const first = path.join(root, 'native-demo'),
 const profile = path.join(root, 'profile'),
   report = path.join(root, 'report.json');
 const remote = path.join(root, 'remote.git');
+const newsletter = path.join(root, 'native-demo-newsletter');
+const marker = path.join(newsletter, 'code.ts');
 let child;
 async function git(directory, ...args) {
   return (
@@ -105,6 +108,15 @@ try {
       preferences: { theme: 'light', selectedRepository: first },
     }),
   );
+  // Populate the linked checkout created by the UI, strictly inside this fixture.
+  await writeFile(path.join(first, '.git', 'info', 'exclude'), 'dist/\n');
+  watchFile(marker, { interval: 100 }, (stat) => {
+    if (!stat.isFile()) return;
+    unwatchFile(marker);
+    mkdirSync(path.join(newsletter, 'dist'));
+    writeFileSync(path.join(newsletter, 'dist', 'app.js'), 'generated');
+    writeFileSync(path.join(newsletter, 'dist', '.env.local'), 'test-only');
+  });
   // Only this test process requests the always-visible macOS scrollbars.
   child = spawn(path.resolve('src-tauri/target/debug/repopeek'), ['-AppleShowScrollBars', 'Always'], {
     stdio: 'inherit',
@@ -130,6 +142,7 @@ try {
   else if (result.version !== 'v' + JSON.parse(await readFile('package.json', 'utf8')).version)
     throw new Error('Versione della finestra diversa da package.json');
 } finally {
+  unwatchFile(marker);
   child?.kill();
   await rm(root, { recursive: true, force: true });
 }

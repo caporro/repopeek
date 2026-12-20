@@ -1048,7 +1048,27 @@
       );
       if (!node('.tree-list')) card.querySelector('.tree-toggle').click();
       (await wait(() => node('.tree-line:not(.active) .icon-button'), 'azioni worktree')).click();
+      await click('Mostra file ignorati');
+      await wait(() => node('.ignored-scroll li'), 'file ignorati della cartella');
+      check(
+        'File locali prioritari anche in una cartella di build',
+        node('.ignored-scroll li').textContent.includes('dist/.env.local') &&
+          node('.ignored-scroll').textContent.includes('dist/app.js') &&
+          !node('.ignored-files').textContent.includes('test-only'),
+      );
+      setInput(node('.ignored-browser input'), 'app.js');
+      await wait(
+        () => document.querySelectorAll('.ignored-scroll li').length === 1,
+        'filtro dei file ignorati',
+      );
+      check('Filtro per percorso ignorato', node('.ignored-scroll li').textContent.includes('dist/app.js'));
       await click('Rimuovi…');
+      const approve = await wait(() => node('.ignored-files input[type=checkbox]'), 'conferma file locali');
+      check(
+        'Nessuna eliminazione di file da verificare senza conferma',
+        !button('Elimina cartella') && !approve.checked,
+      );
+      approve.click();
       await click('Elimina cartella');
       await wait(
         () =>

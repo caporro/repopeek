@@ -286,9 +286,10 @@ async fn cleanup_merge(
     plan: integration::Plan,
     head: String,
     tree: Option<worktrees::Worktree>,
+    approval: Option<worktrees::removal::Approval>,
 ) -> std::result::Result<(), String> {
     action(state, move |s| {
-        integration::cleanup(&s.repository(&path)?, plan, &head, tree)
+        integration::cleanup(&s.repository(&path)?, plan, &head, tree, approval)
     })
     .await
 }
@@ -324,15 +325,13 @@ async fn checkout(
     .await
 }
 #[tauri::command]
-async fn worktree_removal_blocker(
+async fn worktree_removal_review(
     state: State<'_, Shared>,
     path: String,
     tree: worktrees::Worktree,
-) -> std::result::Result<Option<String>, String> {
+) -> std::result::Result<worktrees::removal::Review, String> {
     read_action(state, move |s| {
-        Ok(worktrees::check_removal(&s.repository(&path)?, &tree)
-            .err()
-            .map(|e| e.message))
+        worktrees::removal::review(&s.repository(&path)?, &tree)
     })
     .await
 }
@@ -550,7 +549,7 @@ pub fn run() {
         open_worktree,
         checkout,
         manage_worktree,
-        worktree_removal_blocker,
+        worktree_removal_review,
         choose_parent,
         get_stashes,
         stash,
@@ -595,7 +594,7 @@ pub fn run() {
         open_worktree,
         checkout,
         manage_worktree,
-        worktree_removal_blocker,
+        worktree_removal_review,
         choose_parent,
         get_stashes,
         stash,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { MergePreview, MergeOutcome, MergeStrategy, Worktree } from '../shared/types';
+import { IgnoredFiles, useRemovalReview } from './IgnoredFiles';
 import type { Popup } from './Worktrees';
 
 type Props = {
@@ -69,6 +70,7 @@ export function MergeForm({
   const plan = preview?.plan;
   const tree = trees.find((t) => t.branch === point.name);
   const protectedTree = tree && (tree.main || tree.path === path || tree.locked !== null || !tree.available);
+  const removal = useRemovalReview(path, confirm && !removed && !protectedTree ? tree : undefined);
   const problems = error && (
     <p className="caution" role="alert">
       {error}
@@ -106,16 +108,20 @@ export function MergeForm({
                 Eliminare il branch locale {point.name}
                 {tree ? ' e la cartella su disco ' + tree.path : ''}? Il remoto resta invariato.
               </p>
+              {tree && removal.blocker !== null && (
+                <p className="caution">{removal.blocker ?? 'Verifico il worktree…'}</p>
+              )}
+              {tree && <IgnoredFiles removal={removal} confirming />}
               <div className="tree-tools">
                 <button disabled={disabled} onClick={() => setConfirm(false)}>
                   Conserva
                 </button>
                 <button
                   className="danger"
-                  disabled={disabled}
+                  disabled={disabled || (!!tree && !removal.ready)}
                   onClick={() =>
                     run(async () => {
-                      await window.repopeek.cleanupMerge(path, plan, outcome.head, tree);
+                      await window.repopeek.cleanupMerge(path, plan, outcome.head, tree, removal.approval);
                       setRemoved(true);
                     })
                   }

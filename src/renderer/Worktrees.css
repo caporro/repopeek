@@ -337,3 +337,53 @@
 .merge-form .merge-ok {
   color: var(--green);
 }
+.tree-dialog:has(.ignored-files) {
+  width: min(590px, 94vw);
+}
+.ignored-files {
+  margin: 14px 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.ignored-files p {
+  margin: 5px 0;
+}
+.ignored-files ul {
+  padding: 0;
+  margin: 6px 0;
+  list-style: none;
+  user-select: text;
+}
+.ignored-files li {
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 3px 0;
+}
+.ignored-files li b {
+  color: var(--amber);
+  margin-right: 8px;
+}
+.ignored-files > button {
+  margin-top: 6px;
+  color: var(--accent);
+}
+.ignored-browser {
+  margin-top: 10px;
+}
+.ignored-scroll {
+  overflow: auto;
+  max-height: min(22vh, 220px);
+}
+.ignored-scroll li + li {
+  border-top: 1px solid var(--border);
+}
+.ignored-files .tree-track {
+  color: var(--amber);
+  margin-bottom: 0;
+}

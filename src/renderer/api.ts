@@ -41,14 +41,15 @@ export const api: RepoPeekAPI = {
   executeMerge: (path, plan, strategy, allowConflict) =>
     invoke('execute_merge', { path, plan, strategy, allowConflict }),
   abortMerge: (path, expected, head) => invoke('abort_merge', { path, expected, head }),
-  cleanupMerge: (path, plan, head, tree) => invoke('cleanup_merge', { path, plan, head, tree }),
+  cleanupMerge: (path, plan, head, tree, approval) =>
+    invoke('cleanup_merge', { path, plan, head, tree, approval }),
   pushPlan: (path) => invoke('push_plan', { path }),
   push: (path, confirmed) => invoke('push', { path, confirmed }),
   inventory: (path) => invoke('inventory', { path }),
   outgoing: (path) => invoke('outgoing', { path }),
   openWorktree: (root, path) => invoke('open_worktree', { root, path }),
   checkout: (path, request) => invoke('checkout', { path, request }),
-  worktreeRemovalBlocker: (path, tree) => invoke('worktree_removal_blocker', { path, tree }),
+  worktreeRemovalReview: (path, tree) => invoke('worktree_removal_review', { path, tree }),
   manageWorktree: (path, request) => invoke('manage_worktree', { path, request }),
   chooseParent: () => invoke('choose_parent'),
   fetch: (path) => invoke('fetch', { path }),

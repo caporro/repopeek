@@ -3,6 +3,7 @@ import type { Checkout, Management, PushPlan, Worktree } from '../shared/types';
 import { WorktreePending } from './ProjectCounts';
 import type { Pending } from '../shared/project-counts';
 import { Icon } from './ui';
+import { IgnoredFiles, useRemovalReview } from './IgnoredFiles';
 import { MergeForm } from './MergeForm';
 import { OutgoingPanel } from './OutgoingPanel';
 import './Worktrees.css';
@@ -120,7 +121,10 @@ export function WorktreeActions(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [changes, setChanges] = useState<number | null>();
   const tree = 'tree' in popup ? popup.tree : undefined;
-  const [blocker, setBlocker] = useState<string | null>();
+  const removal = useRemovalReview(
+    props.root,
+    popup.type !== 'occupied' && tree?.available ? tree : undefined,
+  );
   const reason = tree?.main
     ? 'Git conserva la cartella principale del repository.'
     : tree?.path === path
@@ -129,30 +133,7 @@ export function WorktreeActions(props: Props) {
         ? 'Sblocca il worktree prima di rimuoverlo.'
         : !tree?.available
           ? 'Cartella non disponibile.'
-          : blocker;
-  useEffect(() => {
-    if (
-      !tree ||
-      tree.main ||
-      tree.path === path ||
-      tree.locked !== null ||
-      !tree.available ||
-      popup.type === 'occupied'
-    )
-      return;
-    let live = true;
-    void window.repopeek
-      .worktreeRemovalBlocker(props.root, tree)
-      .then((r) => {
-        if (live) setBlocker(r);
-      })
-      .catch((e) => {
-        if (live) setBlocker(String(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [tree, path, props.root, popup.type]);
+          : removal.blocker;
   useEffect(() => {
     if (popup.type === 'menu') return;
     const node = dialog.current!;
@@ -308,7 +289,7 @@ export function WorktreeActions(props: Props) {
             {changes != null && (
               <>
                 <dt>Stato</dt>
-                <dd>{changes ? changes + ' file modificati' : 'Pulito'}</dd>
+                <dd>{changes ? changes + ' file modificati' : 'Nessuna modifica da committare'}</dd>
               </>
             )}
           </dl>
@@ -322,6 +303,9 @@ export function WorktreeActions(props: Props) {
             <p className={tree.main ? '' : 'caution'}>
               {reason ?? 'Verifico se il worktree può essere rimosso…'}
             </p>
+          )}
+          {popup.type !== 'occupied' && (
+            <IgnoredFiles removal={removal} confirming={popup.type === 'remove'} />
           )}
           {popup.type === 'tree' && (
             <div className="tree-tools">
@@ -341,7 +325,7 @@ export function WorktreeActions(props: Props) {
                 <button
                   className="danger"
                   title={reason ?? undefined}
-                  disabled={disabled || reason !== null}
+                  disabled={disabled || reason !== null || changes !== 0}
                   onClick={() => show({ type: 'remove', tree })}
                 >
                   Rimuovi…
@@ -351,8 +335,9 @@ export function WorktreeActions(props: Props) {
           )}
           {popup.type === 'remove' && (
             <p className="caution">
-              La cartella verrà eliminata dal disco. Il branch resterà disponibile. RepoPeek blocca la
-              rimozione se trova modifiche o file extra, anche ignorati.
+              La cartella verrà eliminata dal disco
+              {removal.review?.snapshot ? ', inclusi tutti i file ignorati' : ''}.{' '}
+              {tree.branch && 'Il branch resterà disponibile.'}
             </p>
           )}
           <footer>
@@ -375,8 +360,8 @@ export function WorktreeActions(props: Props) {
             {popup.type === 'remove' ? (
               <button
                 className="danger"
-                disabled={disabled || changes !== 0 || reason !== null}
-                onClick={() => manage({ kind: 'remove', tree })}
+                disabled={disabled || changes !== 0 || reason !== null || !removal.ready}
+                onClick={() => manage({ kind: 'remove', tree, active: path, approval: removal.approval })}
               >
                 Elimina cartella
               </button>

@@ -442,7 +442,13 @@ pub fn execute(
 
 // Cleanup is separately requested, never implicit. Verify ancestry and both
 // reviewed tips again even if the UI has already refreshed after integration.
-pub fn cleanup(repo: &Repository, plan: Plan, head: &str, tree: Option<Worktree>) -> Result<()> {
+pub fn cleanup(
+    repo: &Repository,
+    plan: Plan,
+    head: &str,
+    tree: Option<Worktree>,
+    approval: Option<worktrees::removal::Approval>,
+) -> Result<()> {
     let root = &repo.path;
     let source = plan
         .source
@@ -491,7 +497,11 @@ pub fn cleanup(repo: &Repository, plan: Plan, head: &str, tree: Option<Worktree>
                 )
             })?;
         }
-        worktrees::manage(repo, worktrees::Management::Remove { tree })?;
+        worktrees::manage(repo, worktrees::Management::Remove {
+            tree,
+            approval,
+            active: Some(root.clone()),
+        })?;
     }
     let message = if used.is_some() {
         "Cartella rimossa. Branch conservato."

@@ -1,7 +1,7 @@
 import { outgoingGroups, projectCounts, type Inventory, type Outgoing } from '../src/shared/project-counts';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, rm, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -10,6 +10,7 @@ import { getHistoryPage, native, getLocalStatus, getStatus } from './native';
 import { branchSync, graphLookup } from '../src/shared/graph-view';
 import type {
   MergePreview,
+  RemovalReview,
   MergeOutcome,
   AppState,
   PushPlan,
@@ -618,6 +619,68 @@ test('linked worktrees share refs but preserve independent changes, locks and cl
   assert.equal((await trees()).length, 1);
   assert.equal(await git(f.work, 'rev-parse', 'feature/tree'), hash);
 });
+test('worktree removal reviews generated files recursively without following package symlinks', async (t) => {
+  const f = await setup(t);
+  const directory = path.join(f.root, 'builds');
+  await writeFile(path.join(f.work, '.git', 'info', 'exclude'), 'node_modules/\ndist/\n');
+  await git(f.work, 'worktree', 'add', '-b', 'topic', directory);
+  const tree = (await f.call<AppState>('refresh')).worktrees[f.work][1];
+  const review = () => f.call<RemovalReview>('worktreeRemovalReview', tree);
+  assert.equal((await review()).snapshot, null);
+  await mkdir(path.join(directory, 'dist'));
+  await writeFile(path.join(directory, 'dist', 'asset with spaces.js'), 'test');
+  await mkdir(path.join(directory, 'node_modules'));
+  await symlink(f.work, path.join(directory, 'node_modules', 'local'));
+  const result = await review();
+  assert.equal(result.blocker, null);
+  assert.deepEqual(result.generated, ['dist/asset with spaces.js', 'node_modules/local']);
+  assert.deepEqual(result.attention, []);
+  assert.ok(result.snapshot);
+  const request = {
+    kind: 'remove',
+    tree,
+    active: f.work,
+    approval: { snapshot: result.snapshot, important: false },
+  };
+  await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree }), /bloccata/);
+  await assert.rejects(f.call('manageWorktree', { ...request, active: directory }), /altro worktree/);
+  await writeFile(path.join(directory, 'extra'), 'save');
+  assert.match((await review()).blocker!, /modifiche/);
+  await assert.rejects(f.call('manageWorktree', request), /bloccata/);
+  await rm(path.join(directory, 'extra'));
+  await f.call('manageWorktree', request);
+  assert.equal(await git(f.work, 'branch', '--list', 'topic'), 'topic');
+  assert.equal(await readFile(path.join(f.work, 'file.txt'), 'utf8'), 'base\n');
+  await assert.rejects(realpath(directory), /ENOENT/);
+});
+
+test('private and unknown ignored files require explicit approval tied to the current inventory', async (t) => {
+  const f = await setup(t);
+  const directory = path.join(f.root, 'review');
+  await writeFile(path.join(f.work, '.git', 'info', 'exclude'), 'dist/\n.env*\n');
+  await git(f.work, 'worktree', 'add', '-b', 'review', directory);
+  const tree = (await f.call<AppState>('refresh')).worktrees[f.work][1];
+  const review = () => f.call<RemovalReview>('worktreeRemovalReview', tree);
+  const remove = (snapshot: string | null, important: boolean) =>
+    f.call('manageWorktree', { kind: 'remove', tree, approval: { snapshot, important } });
+  await mkdir(path.join(directory, 'dist'));
+  await writeFile(path.join(directory, 'dist', 'app.js'), 'asset');
+  const before = await review();
+  await writeFile(path.join(directory, 'dist', '.env.local'), 'private');
+  await writeFile(path.join(directory, 'dist', 'data.sqlite'), 'db');
+  await writeFile(path.join(directory, 'user.ignored'), 'local');
+  await assert.rejects(remove(before.snapshot, true), /bloccata/);
+  const current = await review();
+  assert.deepEqual(current.attention, ['dist/.env.local', 'dist/data.sqlite', 'user.ignored']);
+  assert.ok(!JSON.stringify(current).includes('private'));
+  await assert.rejects(remove(current.snapshot, false), /esplicitamente/);
+  await writeFile(path.join(directory, 'dist', '.env.local'), 'changed');
+  await assert.rejects(remove(current.snapshot, true), /bloccata/);
+  assert.equal(await readFile(path.join(directory, 'dist', '.env.local'), 'utf8'), 'changed');
+  await remove((await review()).snapshot, true);
+  await assert.rejects(realpath(directory), /ENOENT/);
+});
+
 test('detached worktree with a unique commit must be preserved', async (t) => {
   const f = await setup(t);
   const hash = await git(f.work, 'rev-parse', 'HEAD');
@@ -812,8 +875,13 @@ test('non-fast-forward merge keeps both parents, cleanup protects ignored files 
   await writeFile(file, 'preserve');
   await assert.rejects(f.call('cleanupMerge', preview.plan, result.head, tree), /bloccata/);
   assert.equal(await readFile(file, 'utf8'), 'preserve');
-  await rm(file);
-  await f.call('cleanupMerge', preview.plan, result.head, tree);
+  const { snapshot } = await f.call<RemovalReview>('worktreeRemovalReview', tree);
+  await assert.rejects(
+    f.call('cleanupMerge', preview.plan, result.head, tree, { snapshot, important: false }),
+    /esplicitamente/,
+  );
+  assert.equal(await readFile(file, 'utf8'), 'preserve');
+  await f.call('cleanupMerge', preview.plan, result.head, tree, { snapshot, important: true });
   assert.equal(await git(f.work, 'branch', '--list', 'topic'), '');
   assert.equal((await f.call<AppState>('refresh')).worktrees[f.work].length, 1);
 });

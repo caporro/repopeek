@@ -145,8 +145,17 @@ export interface Checkout {
   directory?: string;
   existing: boolean;
 }
+export type RemovalReview = {
+  blocker: string | null;
+  generated: string[];
+  attention: string[];
+  snapshot: string | null;
+};
+export type RemovalApproval = { snapshot: string; important: boolean };
 export type Management =
-  { kind: 'lock' | 'unlock' | 'remove' | 'finder'; tree: Worktree } | { kind: 'prune'; trees: Worktree[] };
+  | { kind: 'lock' | 'unlock' | 'finder'; tree: Worktree }
+  | { kind: 'remove'; tree: Worktree; active: string; approval?: RemovalApproval }
+  | { kind: 'prune'; trees: Worktree[] };
 export interface AppState {
   worktrees: Record<string, Worktree[]>;
   settings: Settings;
@@ -196,14 +205,20 @@ export interface RepoPeekAPI {
     allowConflict: boolean,
   ): Promise<MergeOutcome>;
   abortMerge(path: string, expected: string, head: string): Promise<void>;
-  cleanupMerge(path: string, plan: MergePlan, head: string, tree?: Worktree): Promise<void>;
+  cleanupMerge(
+    path: string,
+    plan: MergePlan,
+    head: string,
+    tree?: Worktree,
+    approval?: RemovalApproval,
+  ): Promise<void>;
   pushPlan(path: string): Promise<PushPlan>;
   push(path: string, confirmed?: PushPlan): Promise<void>;
   inventory(path: string): Promise<import('./project-counts').Inventory>;
   outgoing(path: string): Promise<import('./project-counts').Outgoing>;
   openWorktree(root: string, path: string): Promise<RepositoryOverview>;
   checkout(path: string, request: Checkout): Promise<string | null>;
-  worktreeRemovalBlocker(path: string, tree: Worktree): Promise<string | null>;
+  worktreeRemovalReview(path: string, tree: Worktree): Promise<RemovalReview>;
   manageWorktree(path: string, request: Management): Promise<void>;
   chooseParent(): Promise<string | null>;
   fetch(path: string): Promise<void>;

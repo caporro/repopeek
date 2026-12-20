@@ -156,6 +156,10 @@ fn execute(request: Value) -> Result<Value> {
                             .cloned()
                             .map(serde_json::from_value)
                             .transpose()?,
+                        args.get(6)
+                            .cloned()
+                            .map(serde_json::from_value)
+                            .transpose()?,
                     )?;
                     Ok(Value::Null)
                 }
@@ -171,6 +175,10 @@ fn execute(request: Value) -> Result<Value> {
                 "checkout" => Ok(json!(worktrees::checkout(
                     &s.repository(string(2)?)?,
                     serde_json::from_value(args[3].clone())?
+                )?)),
+                "worktreeRemovalReview" => Ok(json!(worktrees::removal::review(
+                    &s.repository(string(2)?)?,
+                    &serde_json::from_value(args[3].clone())?,
                 )?)),
                 "manageWorktree" => {
                     worktrees::manage(
