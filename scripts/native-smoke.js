@@ -85,6 +85,24 @@
     document.querySelector('.refresh-button').click();
     await wait(() => !document.querySelector('.refresh-button').disabled, 'refresh');
   };
+  function checkTitlebar() {
+    const bar = document.querySelector('.titlebar');
+    const bounds = bar.getBoundingClientRect();
+    const items = bar.querySelectorAll('.brand > *, button');
+    const gap =
+      bar.querySelector('.titlebar-right').getBoundingClientRect().left -
+      bar.querySelector('.brand').getBoundingClientRect().right;
+    check(
+      'Barra di 44 px su una riga con spazio per trascinare · ' + bar.clientWidth + ' px',
+      bounds.height === 44 &&
+        gap > 0 &&
+        bar.scrollWidth <= bar.clientWidth &&
+        [...items].every((item) => {
+          const rect = item.getBoundingClientRect();
+          return Math.abs(rect.top + rect.height / 2 - bounds.top - 22) <= 0.5;
+        }),
+    );
+  }
   async function remoteChecks(api, path, sha) {
     // Simulate the focus state for this block even on a sleeping display.
     Object.defineProperty(document, 'hasFocus', { value: () => true });
@@ -307,6 +325,7 @@
       'UI iniziale',
     );
     const api = window.repopeek;
+    checkTitlebar();
     const state = await api.refresh();
     const first = state.settings.repositories[0].path;
     const second = state.settings.repositories[1].path;
@@ -368,11 +387,21 @@
       const fastCounts = card.querySelector('.project-state');
       const slowCounts = other.querySelector('.project-state');
       const previous = slowCounts.textContent;
+      const refresh = api.refresh;
       const inventory = api.inventory;
       let release;
       const slow = new Promise((resolve) => {
         release = resolve;
       });
+      const bar = document.querySelector('.titlebar');
+      let resume;
+      const pause = new Promise((resolve) => {
+        resume = resolve;
+      });
+      api.refresh = async () => {
+        await pause;
+        return refresh();
+      };
       api.inventory = async (path) => {
         const result = await inventory(path);
         if (path === second) await slow;
@@ -388,6 +417,11 @@
           event: 'repopeek:refocused',
           payload: null,
         });
+        await wait(() => bar.querySelector('.is-refreshing'), 'aggiornamento in corso');
+        bar.style.width = '1000px';
+        checkTitlebar();
+        bar.style.removeProperty('width');
+        resume();
         const updated = (row) => row.querySelector('.project-base')?.textContent.includes('v9.9.9');
         await wait(() => updated(card), 'nuovo conteggio del primo repository');
         check(
@@ -400,6 +434,9 @@
         release();
         await wait(() => updated(other), 'nuovo conteggio del secondo repository');
       } finally {
+        bar.style.removeProperty('width');
+        api.refresh = refresh;
+        resume();
         release();
         api.inventory = inventory;
       }

@@ -93,13 +93,14 @@ h3 {
   flex-direction: column;
 }
 .titlebar {
-  height: 68px;
+  height: 44px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 20px 0 86px;
+  padding: 0 20px 0 86px;
+  white-space: nowrap;
   -webkit-app-region: drag;
   background: var(--bg);
 }
@@ -128,7 +129,7 @@ h3 {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   color: var(--muted);
-  margin: 2px 0 0 4px;
+  margin-left: 4px;
 }
 .titlebar-right {
   gap: 8px;
