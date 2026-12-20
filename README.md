@@ -1,5 +1,7 @@
 # RepoPeek
 
+Istruzioni e verifiche in [AGENTS.md](AGENTS.md) · [Lacune aperte](ADR-GAPS.md) · [Interventi critici proposti](ADR-CRITICAL-TASKS.md)
+
 App desktop locale per macOS per controllare più repository Git, gestire lo staging, creare commit e consultare le diff. Tauri 2 + Rust per il backend, React + TypeScript per l’interfaccia, WebKit di macOS per il rendering. Nessun runtime Electron o Node.js nell’app compilata.
 
 ## Avvio
