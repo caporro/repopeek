@@ -9,16 +9,7 @@ import {
   type ReleaseRun,
 } from '../shared/monitor';
 import type { GraphLookup } from '../shared/graph-view';
-import {
-  machines,
-  monitor,
-  releaseSource,
-  readHost,
-  useLive,
-  usePoll,
-  foreground,
-  useSnapshot,
-} from './remote-data';
+import { machines, monitor, releaseSource, useLive, usePoll, foreground, useSnapshot } from './remote-data';
 import { RemoteDialog, Reload, SampleTime, instant } from './MonitorUI';
 import { Icon } from './ui';
 
@@ -210,7 +201,7 @@ function ReleaseDialog({
     monitor
       .configuredHosts()
       .then((ids) => {
-        if (active && foreground() && ids?.includes(host)) void readHost(host, true);
+        if (active && foreground() && ids?.includes(host)) void monitor.read(host, 'automatic');
       })
       .finally(() => {
         if (active) setLive(false);

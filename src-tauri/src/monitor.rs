@@ -7,6 +7,8 @@ mod macos;
 #[cfg(target_os = "macos")]
 mod provision;
 #[cfg(target_os = "macos")]
+mod session;
+#[cfg(target_os = "macos")]
 pub use provision::status_command;
 
 const HOSTS: [&str; 2] = ["wn4", "wn5"];
@@ -165,13 +167,21 @@ pub async fn configured_hosts() -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub async fn save_status_token(host: String, token: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let token = zeroize::Zeroizing::new(token);
     let host = host_id(&host)?;
     if !valid_token(&token) {
         return Err(INVALID_TOKEN.into());
     }
     #[cfg(target_os = "macos")]
     if !cfg!(any(feature = "smoke", test)) {
-        return macos::keychain(move || macos::save(host, &token)).await;
+        return macos::keychain(move || {
+            session::slot(host).update(|| {
+                macos::save(host, &token)?;
+                Ok(Some(token))
+            })
+        })
+        .await;
     }
     Err(DISABLED.into())
 }
@@ -181,17 +191,26 @@ pub async fn remove_status_token(host: String) -> Result<(), String> {
     let host = host_id(&host)?;
     #[cfg(target_os = "macos")]
     if !cfg!(any(feature = "smoke", test)) {
-        return macos::keychain(move || macos::remove(host)).await;
+        return macos::keychain(move || {
+            session::slot(host).update(|| {
+                macos::remove(host)?;
+                Ok(None)
+            })
+        })
+        .await;
     }
     Err(DISABLED.into())
 }
 
 #[tauri::command]
-pub async fn host_status(host: String) -> Result<HostStatus, String> {
+pub async fn host_status(host: String, retry_access: bool) -> Result<HostStatus, String> {
     let host = host_id(&host)?;
     #[cfg(target_os = "macos")]
     if !cfg!(any(feature = "smoke", test)) {
-        let token = macos::keychain(move || macos::read(host)).await?;
+        let token = macos::keychain(move || {
+            session::slot(host).read(retry_access, || macos::read(host))
+        })
+        .await?;
         return macos::fetch(host, &token).await;
     }
     Err(DISABLED.into())

@@ -232,7 +232,7 @@ test('startup and manual refresh force configured machines; refocus checks each 
   await monitor.refresh('focus');
   assert.equal(checks, 1);
   assert.equal(calls.length, 2);
-  await monitor.read('wn5', true);
+  await monitor.read('wn5', 'manual');
   t.mock.timers.tick(1);
   await monitor.refresh('focus');
   assert.deepEqual(calls, ['wn4', 'wn5', 'wn5', 'wn4']);
@@ -288,11 +288,11 @@ test('unconfigured or removed hosts never get a read from stale configuration', 
   monitor.tokenChanged('wn4', false);
   lookup.resolve(['wn4']);
   await startup;
-  await monitor.read('wn4', true);
+  await monitor.read('wn4', 'manual');
   assert.equal(calls, 0);
   assert.deepEqual(monitor.getAccess().configured, []);
   monitor.tokenChanged('wn4', true);
-  await monitor.read('wn4', true);
+  await monitor.read('wn4', 'manual');
   assert.equal(calls, 1);
   monitor.tokenChanged('wn4', false);
   assert.deepEqual(monitor.machines.wn4.get(), {});
@@ -321,6 +321,29 @@ test('Keychain error stays local to the indicators; manual refresh recovers and 
   assert.deepEqual(calls, ['wn4']);
   assert.equal(hostIndicator(monitor.getAccess(), 'wn5', {}).tone, 'muted');
   assert.equal(hostIndicator(monitor.getAccess(), 'wn4', monitor.machines.wn4.get()).tone, 'ok');
+});
+
+test('only an explicit refresh can retry a denied Keychain read', async (t) => {
+  data.clear();
+  t.mock.timers.enable({ apis: ['Date'], now: 1500000000 });
+  const retries: boolean[] = [];
+  const monitor = new HostMonitor({
+    configuredHosts: async () => ['wn4'],
+    hostStatus: async (_, retryAccess) => {
+      retries.push(retryAccess);
+      if (!retryAccess) throw Error('Portachiavi');
+      return host;
+    },
+  });
+  await monitor.refresh('startup');
+  t.mock.timers.tick(snapshotLifetime);
+  await monitor.refresh('focus');
+  await monitor.read('wn4');
+  await monitor.read('wn4', 'automatic');
+  await monitor.refresh('manual');
+  await monitor.read('wn4', 'manual');
+  assert.deepEqual(retries, [false, false, false, false, true, true]);
+  assert.equal(monitor.machines.wn4.get().value, host);
 });
 
 test('header separates stale, failed and anomalous readings from expected suspension', () => {

@@ -93,6 +93,7 @@
     const open = () => node('.open-servers').click();
     const close = () => node('[aria-label="Chiudi pannello"]').click();
     const calls = [];
+    const accessRetries = [];
     const indicator = (host) => node('.host-indicator[data-host="' + host + '"]');
     const emit = (event) => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event, payload: null });
     let failed = false;
@@ -109,7 +110,8 @@
     });
     let configured = ['wn4', 'wn5'];
     api.configuredHosts = async () => configured;
-    api.hostStatus = async (host) => {
+    api.hostStatus = async (host, retryAccess) => {
+      accessRetries.push(retryAccess);
       calls.push(host);
       if (host === 'wn5') await slowHost;
       if (failed) throw new Error('Host non raggiungibile');
@@ -279,6 +281,10 @@
     check(
       'Segui interroga solo il run scelto e verifica il server a fine rilascio',
       calls.join() === 'wn4,wn4,wn4,runs,92,wn4',
+    );
+    check(
+      'Solo Aggiorna può riprovare un accesso negato al Portachiavi',
+      accessRetries.slice(-4).join() === 'true,false,true,false',
     );
     node('.jump-run').click();
     await wait(

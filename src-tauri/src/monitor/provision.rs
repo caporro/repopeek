@@ -76,7 +76,7 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Option<Result<Value, String>
         if !super::configured_hosts().await?.iter().any(|id| id == host) {
             return Err("Accesso non configurato per questa macchina.".into());
         }
-        host_status(host.to_owned()).await.map(report)
+        host_status(host.to_owned(), false).await.map(report)
     }))
 }
 

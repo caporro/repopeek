@@ -4,6 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { nextVersion, packageRelease } from '../scripts/package';
+import { signingRequirement } from '../scripts/sign';
+
+test('the local signing requirement pins the RepoPeek identifier and signer across builds', () => {
+  const signer = 'AB'.repeat(20);
+  assert.equal(
+    signingRequirement(signer),
+    `identifier "local.repopeek.desktop" and certificate leaf = H"${signer}"`,
+  );
+  for (const invalid of ['', '-', 'RepoPeek', 'AB', signer + '" or true']) {
+    assert.throws(() => signingRequirement(invalid), /Impronta/);
+  }
+});
 
 test('local packaging increments semantic versions without touching Git tags', () => {
   assert.equal(nextVersion('0.2.9', 'patch'), '0.2.10');

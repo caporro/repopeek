@@ -177,7 +177,7 @@ export interface RepoPeekAPI {
   configuredHosts(): Promise<Host[]>;
   saveStatusToken(host: Host, token: string): Promise<void>;
   removeStatusToken(host: Host): Promise<void>;
-  hostStatus(host: Host): Promise<HostStatus>;
+  hostStatus(host: Host, retryAccess: boolean): Promise<HostStatus>;
   releaseRuns(path: string, slug: string, runId?: number): Promise<ReleaseRun[]>;
   refresh(): Promise<AppState>;
   addRepositories(): Promise<AddResult>;

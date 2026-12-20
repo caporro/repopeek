@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { hosts, containerState, type Container, type Host, type HostStatus } from '../shared/monitor';
 import { resourceWarning } from '../shared/host-monitor';
-import {
-  monitor,
-  useHostAccess,
-  machines,
-  readHost,
-  useSnapshot,
-  useLive,
-  usePoll,
-  foreground,
-} from './remote-data';
+import { monitor, useHostAccess, machines, useSnapshot, useLive, usePoll, foreground } from './remote-data';
 import { RemoteDialog, SampleTime, Reload, instant } from './MonitorUI';
 import { Icon } from './ui';
 
@@ -331,10 +322,10 @@ function HostView({ host, configured }: { host: Host; configured: boolean }) {
   const source = machines[host];
   const snapshot = useSnapshot(source);
   const { live, setLive } = useLive();
-  const refresh = useCallback(() => void readHost(host, true), [host]);
+  const refresh = useCallback(() => void monitor.read(host, 'automatic'), [host]);
   useEffect(() => {
     // This component mounts only on deliberate panel opening or host selection.
-    if (configured && foreground()) void readHost(host);
+    if (configured && foreground()) void monitor.read(host);
   }, [host, configured]);
   useEffect(() => {
     if (snapshot.error && !snapshot.busy) setLive(false);
@@ -379,7 +370,7 @@ function HostView({ host, configured }: { host: Host; configured: boolean }) {
           <Icon name="pulse" />
           Live · 5 s
         </button>
-        <Reload onClick={refresh} busy={snapshot.busy} />
+        <Reload onClick={() => void monitor.read(host, 'manual')} busy={snapshot.busy} />
       </div>
       {snapshot.error && (
         <p role="alert" className="monitor-error">

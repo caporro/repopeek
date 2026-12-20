@@ -1,17 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { HostMonitor } from '../shared/host-monitor';
-import {
-  isFresh,
-  liveInterval,
-  runSource,
-  snapshotLifetime,
-  type Host,
-  type RemoteSource,
-} from '../shared/monitor';
+import { isFresh, liveInterval, runSource, snapshotLifetime, type RemoteSource } from '../shared/monitor';
 
 export const monitor = new HostMonitor({
   configuredHosts: () => window.repopeek.configuredHosts(),
-  hostStatus: (host) => window.repopeek.hostStatus(host),
+  hostStatus: (host, retryAccess) => window.repopeek.hostStatus(host, retryAccess),
 });
 export const machines = monitor.machines;
 export function useHostAccess() {
@@ -21,9 +14,6 @@ const workflows = new Map<string, ReturnType<typeof runSource>>();
 export function releaseSource(slug: string) {
   if (!workflows.has(slug)) workflows.set(slug, runSource(slug));
   return workflows.get(slug)!;
-}
-export function readHost(host: Host, force = false) {
-  return monitor.read(host, force);
 }
 export function useSnapshot<T>(source: RemoteSource<T>) {
   const snapshot = useSyncExternalStore(source.subscribe, source.get);

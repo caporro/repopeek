@@ -15,7 +15,7 @@ interface HostAccess {
 
 interface MonitorAPI {
   configuredHosts(): Promise<Host[]>;
-  hostStatus(host: Host): Promise<HostStatus>;
+  hostStatus(host: Host, retryAccess: boolean): Promise<HostStatus>;
 }
 
 // One source per machine, shared by the graph, title bar, releases and inventory.
@@ -81,12 +81,12 @@ export class HostMonitor {
     this.update({ configured });
   }
 
-  read(host: Host, force = false) {
+  read(host: Host, mode: 'cached' | 'automatic' | 'manual' = 'cached') {
     if (!this.access.configured?.includes(host)) return Promise.resolve();
     return this.machines[host].read(() => {
       this.attempted[host] = Date.now();
-      return this.api.hostStatus(host);
-    }, force);
+      return this.api.hostStatus(host, mode === 'manual');
+    }, mode !== 'cached');
   }
 
   async refresh(reason: 'startup' | 'manual' | 'focus') {
@@ -101,7 +101,7 @@ export class HostMonitor {
           (isFresh(this.machines[host].get().received) || isFresh(this.attempted[host]))
         )
           return;
-        return this.read(host, true);
+        return this.read(host, reason === 'manual' ? 'manual' : 'automatic');
       }),
     );
   }

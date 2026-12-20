@@ -1,6 +1,6 @@
 [package]
 name = "repopeek"
-version = "0.4.6"
+version = "0.4.7"
 description = "Controllo repository Git, staging e commit. Locale, macOS."
 edition = "2021"
 default-run = "repopeek"
@@ -20,7 +20,7 @@ required-features = ["test-driver"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:reqwest", "dep:security-framework"]
+desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:reqwest", "dep:security-framework", "dep:zeroize"]
 test-driver = []
 smoke = ["desktop"]
 
@@ -40,6 +40,7 @@ tauri-plugin-dialog = { version = "2", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"], optional = true }
 security-framework = { version = "3", optional = true }
+zeroize = { version = "1", optional = true }
 
 [profile.release]
 strip = true

@@ -5,6 +5,7 @@ use security_framework::{
     passwords::{delete_generic_password, generic_password, set_generic_password, PasswordOptions},
 };
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 const SERVICE: &str = "local.repopeek.desktop.status";
 const KEYCHAIN_ERROR: &str = "Impossibile accedere al Portachiavi di macOS.";
@@ -24,20 +25,25 @@ pub(super) fn configured() -> Result<Vec<String>, String> {
     // Listing the two accounts requires only metadata, never the secret bytes.
     let mut configured = Vec::new();
     for host in HOSTS {
-        match ItemSearchOptions::new()
-            .class(ItemClass::generic_password())
-            .service(SERVICE)
-            .account(host)
-            .load_attributes(true)
-            .search()
-        {
-            Ok(items) if !items.is_empty() => configured.push(host.to_owned()),
-            Ok(_) => {}
-            Err(e) if e.code() == NOT_FOUND => {}
-            Err(_) => return Err(KEYCHAIN_ERROR.into()),
+        if super::session::slot(host).configured(|| has_token(host))? {
+            configured.push(host.to_owned());
         }
     }
     Ok(configured)
+}
+
+fn has_token(host: &str) -> Result<bool, String> {
+    match ItemSearchOptions::new()
+        .class(ItemClass::generic_password())
+        .service(SERVICE)
+        .account(host)
+        .load_attributes(true)
+        .search()
+    {
+        Ok(items) => Ok(!items.is_empty()),
+        Err(e) if e.code() == NOT_FOUND => Ok(false),
+        Err(_) => Err(KEYCHAIN_ERROR.into()),
+    }
 }
 
 pub(super) fn save(host: &str, token: &str) -> Result<(), String> {
@@ -63,16 +69,16 @@ pub(super) fn remove(host: &str) -> Result<(), String> {
     }
 }
 
-pub(super) fn read(host: &str) -> Result<String, String> {
+pub(super) fn read(host: &str) -> Result<Zeroizing<String>, String> {
     let bytes =
         generic_password(PasswordOptions::new_generic_password(SERVICE, host)).map_err(|e| {
             if e.code() == NOT_FOUND {
                 "Configura il token di lettura per questo server."
             } else {
-                KEYCHAIN_ERROR
+                "Accesso al Portachiavi non riuscito. Premi Aggiorna per riprovare."
             }
         })?;
-    let token = String::from_utf8(bytes).map_err(|_| INVALID_TOKEN)?;
+    let token = Zeroizing::new(String::from_utf8(bytes).map_err(|_| INVALID_TOKEN)?);
     if !valid_token(&token) {
         return Err(INVALID_TOKEN.into());
     }
