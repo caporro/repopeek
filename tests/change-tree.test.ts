@@ -29,3 +29,12 @@ test('tree compacts single-directory chains and aggregates descendants once incl
   );
   assert.equal(tree[1].name, 'root.txt');
 });
+
+test('a missing line count remains unavailable until the local refresh supplies it', () => {
+  const pending: Change = { ...change('src/a.ts', 0, 0), lines: undefined };
+  const known = change('src/b.ts', 2, 1);
+  const [before] = buildChangeTree([known, pending]);
+  assert.deepEqual(before.lines, { added: 2, deleted: 1, unavailable: 1 });
+  const [after] = buildChangeTree([known, change(pending.path, 3, 0)]);
+  assert.deepEqual(after.lines, { added: 5, deleted: 1, unavailable: 0 });
+});

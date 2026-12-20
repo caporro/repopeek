@@ -113,6 +113,10 @@ fn execute(request: Value) -> Result<Value> {
                     s.pull(string(2)?)?;
                     Ok(Value::Null)
                 }
+                "switchBranch" => {
+                    s.switch_branch(string(2)?, string(3)?)?;
+                    Ok(Value::Null)
+                }
                 "stashes" => Ok(json!(s.stashes(string(2)?)?)),
                 "stash" => {
                     let include = args

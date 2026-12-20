@@ -74,3 +74,21 @@ test('octopus merges and independent roots preserve every parent without duplica
   );
   assert.equal(graph.rows.at(-1)!.column, 0);
 });
+
+test('a new branch reuses a free lane without moving a pending merge parent', () => {
+  const graph = buildCommitGraph([
+    { hash: 'merge', parents: ['first-root', 'pending'] },
+    { hash: 'first-root', parents: [] },
+    { hash: 'other', parents: ['pending'] },
+    { hash: 'pending', parents: [] },
+  ]);
+  assert.equal(graph.columns, 2);
+  assert.deepEqual(
+    graph.rows.map((row) => row.column),
+    [0, 0, 0, 1],
+  );
+  const other = graph.rows[2];
+  assert.notEqual(other.color, graph.rows[1].color);
+  assert(other.edges.some((edge) => edge.start === 'top' && edge.from === 1 && edge.to === 1));
+  assert(other.edges.some((edge) => edge.start === 'node' && edge.from === 0 && edge.to === 1));
+});

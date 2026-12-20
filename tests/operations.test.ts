@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rename, rm, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { native, getStatus } from './native';
-import type { StashEntry } from '../src/shared/types';
+import { native, getLocalStatus, getStatus } from './native';
+import type { DiffResult, StashEntry } from '../src/shared/types';
 const exec = promisify(execFile);
 const env = {
   ...process.env,
@@ -73,6 +73,143 @@ async function setup(t: TestContext) {
   };
   return { root, work, remote, file, call, peer, commit };
 }
+
+async function prepareBranch(work: string, file: string) {
+  await git(work, 'switch', '-c', 'feature/update');
+  await writeFile(path.join(work, file), 'branch version\n');
+  // The target branch can track a path that main ignores.
+  await git(work, 'add', '-f', '--', file);
+  await git(work, 'commit', '-m', 'Branch change');
+  await git(work, 'switch', 'main');
+}
+
+async function makeLocalChanges(work: string) {
+  await writeFile(path.join(work, 'file.txt'), 'staged version\n');
+  await git(work, 'add', 'file.txt');
+  await writeFile(path.join(work, 'file.txt'), 'working version\n');
+  await writeFile(path.join(work, 'notes.txt'), 'local notes\n');
+  await writeFile(path.join(work, 'local.ignored'), 'ignored content\n');
+}
+
+async function assertLocalChanges(work: string) {
+  assert.equal(await git(work, 'show', ':file.txt'), 'staged version');
+  assert.equal(await readFile(path.join(work, 'file.txt'), 'utf8'), 'working version\n');
+  assert.equal(await readFile(path.join(work, 'notes.txt'), 'utf8'), 'local notes\n');
+  assert.equal(await readFile(path.join(work, 'local.ignored'), 'utf8'), 'ignored content\n');
+}
+
+test('switching to a different commit preserves compatible local changes', async (t) => {
+  const { work, call } = await setup(t);
+  await prepareBranch(work, 'feature.txt');
+  await makeLocalChanges(work);
+  const target = await git(work, 'rev-parse', 'feature/update');
+
+  await call('switchBranch', 'feature/update');
+
+  const status = await getStatus({ path: work });
+  assert.equal(status.branch, 'feature/update');
+  assert.equal(status.head, target);
+  assert.deepEqual(status.changes.map((change) => change.key).sort(), [
+    'staged:file.txt',
+    'working:file.txt',
+    'working:notes.txt',
+  ]);
+  assert.equal(await readFile(path.join(work, 'feature.txt'), 'utf8'), 'branch version\n');
+  await assertLocalChanges(work);
+});
+
+for (const [kind, file] of [
+  ['tracked', 'file.txt'],
+  ['untracked', 'notes.txt'],
+  ['ignored', 'local.ignored'],
+]) {
+  test(`switching branches preserves HEAD, index and files on ${kind} path collisions`, async (t) => {
+    const { work, call } = await setup(t);
+    await prepareBranch(work, file);
+    await makeLocalChanges(work);
+    const before = await getStatus({ path: work });
+    assert.equal(before.branch, 'main');
+    const index = await git(work, 'ls-files', '--stage');
+
+    await assert.rejects(call('switchBranch', 'feature/update'), /would be overwritten/);
+
+    assert.deepEqual(await getStatus({ path: work }), before);
+    assert.equal(await git(work, 'ls-files', '--stage'), index);
+    await assertLocalChanges(work);
+  });
+}
+
+test('switching to a remote-only branch does not create a local tracking branch', async (t) => {
+  const { work, call } = await setup(t);
+  await git(work, 'update-ref', 'refs/remotes/origin/preview', 'HEAD');
+  await assert.rejects(call('switchBranch', 'preview'), /Branch locale non disponibile/);
+  assert.equal(await git(work, 'branch', '--show-current'), 'main');
+  assert.equal(await git(work, 'branch', '--list', 'preview'), '');
+});
+
+test('a temporarily unavailable repository rejects writes and recovers its three file versions', async (t) => {
+  const { root, work, call } = await setup(t);
+  const moved = path.join(root, 'moved');
+  await makeLocalChanges(work);
+  const before = await getLocalStatus({ path: work });
+  assert.equal(before.state, 'dirty');
+  await rename(work, moved);
+  assert.equal((await getLocalStatus({ path: work })).state, 'unavailable');
+  const missing = await call<DiffResult>('diff', 'working:file.txt');
+  assert.equal(missing.type, 'message');
+  assert.equal(missing.reason, 'unavailable');
+  await assert.rejects(call('stage'), /Cartella o Git non disponibile/);
+  await assert.rejects(call('stash', 'Paused', true), /Repository non disponibile/);
+  await assert.rejects(readFile(path.join(work, 'file.txt')), { code: 'ENOENT' });
+
+  await rename(moved, work);
+  assert.deepEqual(await getLocalStatus({ path: work }), before);
+  await assertLocalChanges(work);
+  const head = await git(work, 'rev-parse', 'HEAD');
+  const key = `commit:${head}:file.txt`;
+  await assert.rejects(call('commitDiff', head.slice(0, 7), key), /Commit o file non valido/);
+  const committed = await call<DiffResult>('commitDiff', head, key);
+  assert.equal(committed.type, 'text');
+  assert.equal(committed.modified, 'base\n');
+  const working = await call<DiffResult>('diff', 'working:file.txt');
+  assert.equal(working.type, 'text');
+  assert.equal(working.original, 'staged version\n');
+  assert.equal(working.modified, 'working version\n');
+});
+
+test('push refuses ambiguous or missing destinations, then tracks the sole remaining remote', async (t) => {
+  const { root, work, remote, call } = await setup(t);
+  const other = path.join(root, 'other.git');
+  await git(root, 'init', '--bare', other);
+  await git(work, 'remote', 'rename', 'origin', 'team');
+  await git(work, 'remote', 'add', 'other', other);
+  await assert.rejects(call('push'), /remoto univoco/);
+  await git(work, 'config', 'remote.pushDefault', 'former');
+  await assert.rejects(call('push'), /remoto configurato.*non è disponibile/);
+  for (const repo of [remote, other]) assert.equal(await git(repo, 'for-each-ref'), '');
+  assert.equal(await git(work, 'for-each-ref', '--format=%(upstream)', 'refs/heads/main'), '');
+
+  await git(work, 'config', '--unset', 'remote.pushDefault');
+  await git(work, 'remote', 'remove', 'other');
+  await call('push');
+  assert.equal(await git(remote, 'rev-parse', 'main'), await git(work, 'rev-parse', 'HEAD'));
+  assert.equal(await git(work, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'team/main');
+});
+
+test('push and pull refuse a tag as upstream without changing either repository', async (t) => {
+  const { work, remote, call, commit } = await setup(t);
+  await call('push');
+  const published = await git(remote, 'rev-parse', 'main');
+  await git(remote, 'tag', 'release', published);
+  await git(work, 'config', 'branch.main.merge', 'refs/tags/release');
+  const local = await commit(work, 'local only\n');
+  await assert.rejects(call('push'), /push richiede un branch remoto/);
+  await assert.rejects(call('pull'), /pull richiede un branch remoto/);
+  assert.equal(await git(work, 'rev-parse', 'HEAD'), local);
+  assert.equal(await git(work, 'config', 'branch.main.merge'), 'refs/tags/release');
+  assert.equal(await git(remote, 'rev-parse', 'refs/tags/release'), published);
+  assert.equal(await git(remote, 'rev-parse', 'main'), published);
+});
 
 test('push publishes only the current branch, establishes upstream, and ignores matching/mirror/tag defaults', async (t) => {
   const f = await setup(t);
@@ -145,7 +282,7 @@ test('divergent pull and rejected push preserve local HEAD, remote HEAD and the 
 
 test('operations reject unknown repositories, missing remotes/upstreams, detached HEAD and invalid stash inputs', async (t) => {
   const f = await setup(t);
-  for (const method of ['push', 'pull', 'stash', 'stashes', 'restoreStash'])
+  for (const method of ['push', 'pull', 'switchBranch', 'stash', 'stashes', 'restoreStash'])
     await assert.rejects(
       native('service', f.file, method, f.remote, 'value', true),
       /Repository non presente/,
@@ -162,6 +299,54 @@ test('operations reject unknown repositories, missing remotes/upstreams, detache
   await git(f.work, 'checkout', '--detach');
   await assert.rejects(f.call('push'), /HEAD detached/);
   await assert.rejects(f.call('pull'), /HEAD detached/);
+});
+
+test('stash refuses internal submodule edits without losing the staged submodule update', async (t) => {
+  const { root, work, commit, call } = await setup(t);
+  const source = path.join(root, 'source');
+  const module = path.join(work, 'module');
+  await git(root, 'init', '-b', 'main', source);
+  const old = await commit(source, 'original\n');
+  await git(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', source, 'module');
+  await git(work, 'commit', '-m', 'Add module');
+  const next = await commit(module, 'update\n');
+  await git(work, 'add', 'module');
+  const staged = await call<DiffResult>('diff', 'staged:module');
+  assert.equal(staged.type, 'message');
+  assert.equal(staged.reason, 'submodule');
+  assert(staged.message.includes(`HEAD: ${old}\nStaging: ${next}`));
+
+  await writeFile(path.join(module, 'notes.txt'), 'unsaved\n');
+  await assert.rejects(call('stash', 'With notes', true), /interne ai submodule/);
+  assert.equal(await readFile(path.join(module, 'notes.txt'), 'utf8'), 'unsaved\n');
+  await rm(path.join(module, 'notes.txt'));
+  await writeFile(path.join(module, 'file.txt'), 'draft\n');
+  await assert.rejects(call('stash', 'Tracked only', false), /interne ai submodule/);
+  assert.equal(await readFile(path.join(module, 'file.txt'), 'utf8'), 'draft\n');
+  assert.equal(await git(work, 'rev-parse', 'HEAD:module'), old);
+  assert.equal(await git(work, 'rev-parse', ':module'), next);
+  assert.deepEqual(await call('stashes'), []);
+});
+
+test('a stale stash selection never restores a dropped entry or its replacement', async (t) => {
+  const { work, call } = await setup(t);
+  await makeLocalChanges(work);
+  const limit = '📦'.repeat(120);
+  await assert.rejects(call('stash', limit + 'x', true), /Messaggio stash/);
+  await assertLocalChanges(work);
+  await call('stash', limit, true);
+  const [selected] = await call<StashEntry[]>('stashes');
+  assert(selected.subject.endsWith(limit));
+  await git(work, 'stash', 'drop', selected.reference);
+  await writeFile(path.join(work, 'file.txt'), 'replacement\n');
+  await call('stash', 'Replacement', true);
+  const [current] = await call<StashEntry[]>('stashes');
+  assert.equal(current.reference, selected.reference);
+  assert.notEqual(current.hash, selected.hash);
+  await assert.rejects(call('restoreStash', selected.hash), /Stash non più disponibile/);
+  assert.equal((await getStatus({ path: work })).state, 'clean');
+  assert.equal(await readFile(path.join(work, 'file.txt'), 'utf8'), 'base\n');
+  assert.deepEqual(await call('stashes'), [current]);
 });
 
 test('stash and immutable-hash restore preserve index/working differences, binary untracked files and ignored files', async (t) => {
@@ -216,7 +401,7 @@ test('conflicted stash restore exposes conflicts and preserves the stash and HEA
   await assert.rejects(f.call('stash', '', true), /conflitti/);
 });
 
-test('stash cannot discard an unfinished merge even when no file conflicts remain', async (t) => {
+test('stash and branch switching preserve an unfinished merge even without conflicts', async (t) => {
   const f = await setup(t);
   await git(f.work, 'checkout', '-b', 'feature');
   await writeFile(path.join(f.work, 'feature.txt'), 'feature');
@@ -225,7 +410,11 @@ test('stash cannot discard an unfinished merge even when no file conflicts remai
   await git(f.work, 'checkout', 'main');
   await git(f.work, 'merge', '--no-commit', '--no-ff', 'feature');
   const mergeHead = await git(f.work, 'rev-parse', 'MERGE_HEAD');
+  const index = await git(f.work, 'ls-files', '--stage');
   await assert.rejects(f.call('stash', 'Keep merge', true), /operazione Git in corso/);
+  await assert.rejects(f.call('switchBranch', 'feature'), /operazione Git in corso/);
+  assert.equal(await git(f.work, 'branch', '--show-current'), 'main');
+  assert.equal(await git(f.work, 'ls-files', '--stage'), index);
   assert.equal(await git(f.work, 'rev-parse', 'MERGE_HEAD'), mergeHead);
   assert.equal(await readFile(path.join(f.work, 'feature.txt'), 'utf8'), 'feature');
 });
