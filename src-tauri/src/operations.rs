@@ -5,7 +5,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
-fn worktree_status(repository: &Repository) -> Result<RepositoryStatus> {
+pub(crate) fn worktree_status(repository: &Repository) -> Result<RepositoryStatus> {
     let status = get_status(repository);
     if status.state == "unavailable" {
         return Err(Error::new("Repository non disponibile."));
@@ -195,8 +195,17 @@ pub fn fetch(repository: &Repository) -> Result<()> {
     Ok(())
 }
 
-pub fn push(repository: &Repository) -> Result<()> {
-    ready(repository)?;
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PushPlan {
+    pub path: String,
+    pub source: String,
+    pub remote: String,
+    pub target: String,
+    pub head: String,
+}
+
+pub fn push_plan(repository: &Repository) -> Result<PushPlan> {
+    let status = ready(repository)?;
     let root = &repository.path;
     let branch = branch(root)?;
     let name = branch
@@ -206,7 +215,38 @@ pub fn push(repository: &Repository) -> Result<()> {
     let (remote, target) = config.push_target(name)?;
     let destination = format!("refs/heads/{target}");
     git(root, &["check-ref-format", &destination])?;
-    let refspec = format!("{branch}:{destination}");
+    Ok(PushPlan {
+        path: root.clone(),
+        source: name.into(),
+        remote: remote.into(),
+        target: target.into(),
+        head: status.head.unwrap(),
+    })
+}
+
+pub fn push(repository: &Repository, confirmed: Option<PushPlan>) -> Result<()> {
+    let plan = push_plan(repository)?;
+    if confirmed.as_ref().is_some_and(|p| p != &plan) {
+        return Err(Error::new(
+            "Branch, commit o destinazione cambiati. Ripeti il push.",
+        ));
+    }
+    if plan.source != plan.target && confirmed.is_none() {
+        return Err(Error::new(
+            "Conferma il push verso il branch con nome diverso.",
+        ));
+    }
+    let root = &repository.path;
+    let name = plan.source.as_str();
+    let remote = plan.remote.as_str();
+    let config = BranchConfig::read(root)?;
+    // For a cross-name push publish exactly the commit reviewed in the dialog.
+    let source = if name == plan.target {
+        format!("refs/heads/{name}")
+    } else {
+        plan.head
+    };
+    let refspec = format!("{source}:refs/heads/{}", plan.target);
     let mirror = format!("remote.{remote}.mirror=false");
     let mut args = vec![
         "-c",

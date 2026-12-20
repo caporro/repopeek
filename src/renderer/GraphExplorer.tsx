@@ -157,9 +157,17 @@ function GraphSearch({ commits, onJump }: Pick<Props, 'commits' | 'onJump'>) {
   );
 }
 
-function References({ commits, hidden, solo, pinned, onPin, onFilter, onJump }: Props) {
+function References({
+  refs,
+  hidden,
+  solo,
+  pinned,
+  onPin,
+  onFilter,
+  onJump,
+}: Props & { refs: ReturnType<typeof graphReferences> }) {
   const [query, setQuery] = useState('');
-  const refs = useMemo(() => graphReferences(commits), [commits]);
+
   const needle = query.trim().toLowerCase();
   const matches = refs.filter(({ name }) => name.toLowerCase().includes(needle));
   function filter(ref: string, action: 'solo' | 'hide') {
@@ -248,7 +256,9 @@ function References({ commits, hidden, solo, pinned, onPin, onFilter, onJump }: 
 }
 
 export function GraphExplorer(props: Props) {
-  const { commits, hidden, solo, head, onFilter, onJump } = props;
+  const { commits, hidden, solo, head, onFilter, onJump, pinned, onPin } = props;
+  const refs = useMemo(() => graphReferences(commits), [commits]);
+  const branches = useMemo(() => refs.filter((r) => r.kind !== 'tag'), [refs]);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -316,6 +326,7 @@ export function GraphExplorer(props: Props) {
         >
           <References
             {...props}
+            refs={refs}
             onJump={(hash) => {
               close();
               onJump(hash);
@@ -333,6 +344,37 @@ export function GraphExplorer(props: Props) {
         >
           ×
         </button>
+      )}
+      {branches.length > 0 && (
+        <label
+          className="pin-picker"
+          title={
+            pinned
+              ? 'Fissato a sinistra · ' + pinned.replace(/^refs\/(heads|remotes)\//, '')
+              : 'Fissa un branch a sinistra'
+          }
+        >
+          <Icon name="pin" size={14} />
+          <span>Fissato</span>
+          <select
+            aria-label="Branch fissato a sinistra"
+            value={pinned ?? ''}
+            onChange={(event) => onPin(event.target.value || undefined)}
+          >
+            <option value="">Nessuno</option>
+            {(['branch', 'remote'] as const).map((kind) => (
+              <optgroup key={kind} label={groups[kind]}>
+                {branches
+                  .filter((b) => b.kind === kind)
+                  .map((b) => (
+                    <option key={b.ref} value={b.ref}>
+                      {b.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </label>
       )}
       <GraphSearch commits={commits} onJump={onJump} />
       <button

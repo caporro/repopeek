@@ -90,6 +90,9 @@ fn git_with_timeout(
     path: Option<&std::ffi::OsStr>,
 ) -> Result<Vec<u8>> {
     let _permit = GitPermit::acquire()?;
+    bounded_command(git_command(root, args, path), limit, timeout)
+}
+fn git_command(root: &str, args: &[&str], path: Option<&std::ffi::OsStr>) -> Command {
     let mut command = Command::new("/usr/bin/git");
     if let Some(path) = path {
         command.env("PATH", path);
@@ -118,14 +121,37 @@ fn git_with_timeout(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C");
-    bounded_command(command, limit, timeout)
+    command
+}
+
+// Merge simulation may write blobs, so its object store lives only as long
+// as this preview. A merge-tree exit status of 1 still carries conflict paths.
+pub(crate) fn simulated_git(root: &str, args: &[&str], objects: &Path) -> Result<(Vec<u8>, bool)> {
+    let _permit = GitPermit::acquire()?;
+    let mut cmd = git_command(root, args, None);
+    cmd.env("GIT_OBJECT_DIRECTORY", objects);
+    bounded_output(
+        cmd,
+        MAX_OUTPUT,
+        Duration::from_secs(15),
+        args.first() == Some(&"merge-tree"),
+    )
 }
 
 pub(crate) fn bounded_command(
-    mut command: Command,
+    command: Command,
     limit: usize,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
+    bounded_output(command, limit, timeout, false).map(|(bytes, _)| bytes)
+}
+
+fn bounded_output(
+    mut command: Command,
+    limit: usize,
+    timeout: Duration,
+    allow_conflicts: bool,
+) -> Result<(Vec<u8>, bool)> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -187,7 +213,7 @@ pub(crate) fn bounded_command(
     if bytes.len() > limit {
         return Err(Error::new("Risposta Git troppo grande."));
     }
-    if !status.success() {
+    if !status.success() && !(allow_conflicts && status.code() == Some(1)) {
         let message: String = String::from_utf8_lossy(&error_bytes)
             .trim()
             .chars()
@@ -203,7 +229,7 @@ pub(crate) fn bounded_command(
             reason: None,
         });
     }
-    Ok(bytes)
+    Ok((bytes, !status.success()))
 }
 fn read_bounded(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -466,7 +492,11 @@ pub fn commit_staged(repository: &Repository, message: &str) -> Result<()> {
     if status.state == "unavailable" {
         return Err(Error::new(status.error.unwrap()));
     }
-    if !status.changes.iter().any(|c| c.section == "staged") {
+    // A resolved merge can keep our version of every file. Git still
+    // needs a commit to record the second parent even with an empty diff.
+    if !status.changes.iter().any(|c| c.section == "staged")
+        && (status.state != "clean" || crate::integration::merge_head(repository)?.is_none())
+    {
         return Err(Error::new(
             "Non ci sono modifiche nello staging da committare.",
         ));

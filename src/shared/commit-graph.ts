@@ -58,7 +58,10 @@ export function buildCommitGraph(
   const rows = commits.map((commit) => {
     const pinned =
       !!nextPinned &&
-      (commit.hash === nextPinned || (commit.hash === 'wip' && commit.parents[0] === nextPinned));
+      (commit.hash === nextPinned ||
+        (!lanes[0] &&
+          (commit.hash === 'wip' || commit.hash.startsWith('wip:')) &&
+          commit.parents[0] === nextPinned));
     if (pinned) nextPinned = commit.parents[0];
     let column = pinned ? 0 : lanes.findIndex((lane) => lane?.hash === commit.hash);
     if (column < 0) column = freeColumn();
@@ -78,7 +81,7 @@ export function buildCommitGraph(
       // Another branch may have reached a pinned ancestor before the first-parent
       // walk gets there. Carry the paths separately until they meet at that node.
       // No previous row needs changing, even if the ancestor is on the next page.
-      const keepPinned = pinned && index === 0;
+      const keepPinned = index === 0 && (pinned || hash === nextPinned);
       let target = keepPinned
         ? -1
         : lanes.findIndex((lane, i) => lane?.hash === hash && !(pinnedHash && index === 0 && i === 0));

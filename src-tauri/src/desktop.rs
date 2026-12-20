@@ -1,8 +1,10 @@
 use crate::{
     error::{Error, Result},
-    git, history,
+    git, history, integration,
     models::*,
+    operations,
     service::{PreferencesPatch, Service},
+    worktrees,
 };
 use std::sync::Arc;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
@@ -110,9 +112,10 @@ async fn get_history(
 async fn get_graph_index(
     state: State<'_, Shared>,
     path: String,
+    all_worktrees: bool,
 ) -> std::result::Result<history::GraphIndex, String> {
     read_action(state, move |s| {
-        history::get_graph_index(&s.repository(&path)?)
+        history::get_graph_index(&s.repository(&path)?, all_worktrees)
     })
     .await
 }
@@ -207,8 +210,155 @@ async fn fetch(state: State<'_, Shared>, path: String) -> std::result::Result<()
     action(state, move |s| s.fetch(&path)).await
 }
 #[tauri::command]
-async fn push(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
-    action(state, move |s| s.push(&path)).await
+async fn push_plan(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<operations::PushPlan, String> {
+    read_action(state, move |s| operations::push_plan(&s.repository(&path)?)).await
+}
+#[tauri::command]
+async fn push(
+    state: State<'_, Shared>,
+    path: String,
+    confirmed: Option<operations::PushPlan>,
+) -> std::result::Result<(), String> {
+    action(state, move |s| s.push(&path, confirmed)).await
+}
+#[tauri::command]
+async fn open_worktree(
+    state: State<'_, Shared>,
+    root: String,
+    path: String,
+) -> std::result::Result<RepositoryOverview, String> {
+    read_action(state, move |s| s.open_worktree(&root, &path)).await
+}
+#[tauri::command]
+async fn merge_head(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<Option<String>, String> {
+    read_action(state, move |s| {
+        integration::merge_head(&s.repository(&path)?)
+    })
+    .await
+}
+#[tauri::command]
+async fn preview_merge(
+    state: State<'_, Shared>,
+    path: String,
+    source: integration::Source,
+    target: String,
+) -> std::result::Result<integration::Preview, String> {
+    read_action(state, move |s| {
+        integration::preview(&s.repository(&path)?, source, target)
+    })
+    .await
+}
+#[tauri::command]
+async fn execute_merge(
+    state: State<'_, Shared>,
+    path: String,
+    plan: integration::Plan,
+    strategy: integration::Strategy,
+    allow_conflict: bool,
+) -> std::result::Result<integration::Outcome, String> {
+    action(state, move |s| {
+        integration::execute(&s.repository(&path)?, plan, strategy, allow_conflict)
+    })
+    .await
+}
+#[tauri::command]
+async fn abort_merge(
+    state: State<'_, Shared>,
+    path: String,
+    expected: String,
+    head: String,
+) -> std::result::Result<(), String> {
+    action(state, move |s| {
+        integration::abort(&s.repository(&path)?, &expected, &head)
+    })
+    .await
+}
+#[tauri::command]
+async fn cleanup_merge(
+    state: State<'_, Shared>,
+    path: String,
+    plan: integration::Plan,
+    head: String,
+    tree: Option<worktrees::Worktree>,
+) -> std::result::Result<(), String> {
+    action(state, move |s| {
+        integration::cleanup(&s.repository(&path)?, plan, &head, tree)
+    })
+    .await
+}
+#[tauri::command]
+async fn outgoing(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<crate::inventory::Outgoing, String> {
+    read_action(state, move |s| {
+        crate::inventory::outgoing(&s.repository(&path)?)
+    })
+    .await
+}
+#[tauri::command]
+async fn inventory(
+    state: State<'_, Shared>,
+    path: String,
+) -> std::result::Result<crate::inventory::Inventory, String> {
+    read_action(state, move |s| {
+        crate::inventory::read(&s.repository(&path)?)
+    })
+    .await
+}
+#[tauri::command]
+async fn checkout(
+    state: State<'_, Shared>,
+    path: String,
+    request: worktrees::Checkout,
+) -> std::result::Result<Option<String>, String> {
+    action(state, move |s| {
+        worktrees::checkout(&s.repository(&path)?, request)
+    })
+    .await
+}
+#[tauri::command]
+async fn worktree_removal_blocker(
+    state: State<'_, Shared>,
+    path: String,
+    tree: worktrees::Worktree,
+) -> std::result::Result<Option<String>, String> {
+    read_action(state, move |s| {
+        Ok(worktrees::check_removal(&s.repository(&path)?, &tree)
+            .err()
+            .map(|e| e.message))
+    })
+    .await
+}
+#[tauri::command]
+async fn manage_worktree(
+    state: State<'_, Shared>,
+    path: String,
+    request: worktrees::Management,
+) -> std::result::Result<(), String> {
+    action(state, move |s| {
+        worktrees::manage(&s.repository(&path)?, request)
+    })
+    .await
+}
+#[tauri::command]
+async fn choose_parent(app: AppHandle) -> std::result::Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Scegli cartella principale")
+            .blocking_pick_folder()
+            .and_then(|f| f.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 #[tauri::command]
 async fn pull(state: State<'_, Shared>, path: String) -> std::result::Result<(), String> {
@@ -389,6 +539,19 @@ pub fn run() {
         push,
         pull,
         switch_branch,
+        push_plan,
+        outgoing,
+        inventory,
+        merge_head,
+        preview_merge,
+        execute_merge,
+        abort_merge,
+        cleanup_merge,
+        open_worktree,
+        checkout,
+        manage_worktree,
+        worktree_removal_blocker,
+        choose_parent,
         get_stashes,
         stash,
         restore_stash,
@@ -421,6 +584,19 @@ pub fn run() {
         push,
         pull,
         switch_branch,
+        push_plan,
+        outgoing,
+        inventory,
+        merge_head,
+        preview_merge,
+        execute_merge,
+        abort_merge,
+        cleanup_merge,
+        open_worktree,
+        checkout,
+        manage_worktree,
+        worktree_removal_blocker,
+        choose_parent,
         get_stashes,
         stash,
         restore_stash,

@@ -1,13 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { Repository, RepositoryOverview } from '../shared/types';
-import { RepositoryState } from './RepositoryState';
-import { FileCounters, Icon } from './ui';
-import { summarizeChanges } from '../shared/change-summary';
+import { TreeList, type Popup } from './Worktrees';
+import type { Repository, RepositoryOverview, Worktree } from '../shared/types';
+import { ProjectState } from './ProjectCounts';
+import type { Summary } from '../shared/project-counts';
+import { Icon } from './ui';
+
 const displayName = (repo: Repository) => repo.name || repo.path.split('/').pop();
 
 export function RepositorySidebar({
   statuses,
+  worktrees,
+  counts,
+  selectedRoot,
+  onOpen,
+  onManage,
   selected,
   mutating,
   onSelect,
@@ -16,6 +23,11 @@ export function RepositorySidebar({
   reorder,
 }: {
   statuses: RepositoryOverview[];
+  worktrees: Record<string, Worktree[]>;
+  counts: Record<string, Summary | null>;
+  selectedRoot?: string;
+  onOpen: (root: string, path: string) => void;
+  onManage: (root: string, action: Popup) => void;
   selected?: string;
   mutating: boolean;
   onSelect: (path: string) => void;
@@ -23,6 +35,7 @@ export function RepositorySidebar({
   onRemove: (path: string) => void;
   reorder: (paths: string[]) => Promise<void>;
 }) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [dragged, setDragged] = useState<string>();
   const [dropTarget, setDropTarget] = useState<{ path: string; before: boolean }>();
   const [menu, setMenu] = useState<{ path: string; style: CSSProperties }>();
@@ -63,20 +76,24 @@ export function RepositorySidebar({
       <div className="repository-strips">
         {statuses.map((status, index) => {
           const repo = status.repository,
-            pending = status.state === 'dirty';
+            summary = counts[repo.path],
+            pending = status.state === 'dirty' || summary?.files;
+          const trees = worktrees[repo.path] ?? [];
+          const active = selectedRoot === repo.path;
+          const visible = expanded[repo.path] ?? false;
           const menuOpen = menu?.path === repo.path;
           const nameState =
             status.state === 'unavailable'
               ? 'unavailable'
               : pending
                 ? 'dirty'
-                : status.deployment.state === 'tagged' && status.deployment.ahead > 0
+                : summary?.bases.some((b) => b.count) || summary?.other || summary?.local
                   ? 'ahead'
                   : 'clean';
           return (
             <article
               key={repo.path}
-              className={`repo-strip ${selected === repo.path ? 'selected' : ''} ${dragged === repo.path ? 'dragging' : ''} ${dropTarget?.path === repo.path ? (dropTarget.before ? 'drop-before' : 'drop-after') : ''}`}
+              className={`repo-strip ${active ? 'selected' : ''} ${dragged === repo.path ? 'dragging' : ''} ${dropTarget?.path === repo.path ? (dropTarget.before ? 'drop-before' : 'drop-after') : ''}`}
               aria-label={`Repository ${displayName(repo)}`}
               tabIndex={0}
               onClick={(event) => {
@@ -120,14 +137,24 @@ export function RepositorySidebar({
                     <button
                       className="repo-select"
                       aria-label={`Seleziona repository ${displayName(repo)}`}
-                      aria-pressed={selected === repo.path}
+                      aria-pressed={active}
                       onClick={() => onSelect(repo.path)}
                     >
                       {displayName(repo)}
                     </button>
                   </h2>
-                  {status.state !== 'unavailable' && (
-                    <FileCounters counts={summarizeChanges(status.changes)} />
+                  {trees.length > 1 && (
+                    <button
+                      className="tree-toggle"
+                      title="Mostra o nascondi worktree"
+                      aria-expanded={visible}
+                      aria-label={'Worktree di ' + displayName(repo)}
+                      onClick={() => setExpanded((old) => ({ ...old, [repo.path]: !visible }))}
+                    >
+                      <Icon name={visible ? 'up' : 'down'} size={11} />
+                      {trees.filter((t) => t.available && t.prunable === null).length}
+                      {trees.some((t) => t.prunable !== null) && ' !'}
+                    </button>
                   )}
                   <div
                     className="repo-menu"
@@ -233,31 +260,26 @@ export function RepositorySidebar({
                       <Icon name="branch" size={14} />
                       <span className="branch-name">{status.branch || 'Non disponibile'}</span>
                     </p>
-                    <div className="repo-release">
-                      {status.deployment.state === 'tagged' ? (
-                        <>
-                          <Icon name="tag" size={13} />
-                          <span
-                            className="release-tag"
-                            title={`Ultimo tag v* raggiungibile dal branch: ${status.deployment.tag}`}
-                          >
-                            {status.deployment.tag}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="release-empty">
-                          {status.deployment.state === 'unborn'
-                            ? 'Nessun commit'
-                            : status.deployment.state === 'untagged'
-                              ? 'Nessun tag v* nel branch'
-                              : 'Tag non disponibile'}
-                        </span>
-                      )}
-                    </div>
+                    <ProjectState
+                      summary={summary}
+                      disabled={mutating}
+                      onOutgoing={() =>
+                        onManage(repo.path, { type: 'outgoing', name: displayName(repo) || repo.path })
+                      }
+                    />
                   </div>
-                  <RepositoryState deployment={status.deployment} dirty={pending} />
                 </div>
               </div>
+              {trees.length > 1 && visible && (
+                <TreeList
+                  pending={summary?.trees}
+                  trees={trees}
+                  current={active ? selected : undefined}
+                  disabled={mutating}
+                  onOpen={(path) => onOpen(repo.path, path)}
+                  onManage={(popup) => onManage(repo.path, popup)}
+                />
+              )}
             </article>
           );
         })}

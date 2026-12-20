@@ -1,0 +1,143 @@
+.project-state,
+.project-base,
+.pending-counts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.project-state,
+.project-empty {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.project-bases {
+  flex: 1;
+  min-width: 0;
+}
+.project-base {
+  color: var(--purple);
+  height: 20px;
+}
+.project-base svg,
+.pending-counts {
+  flex: none;
+}
+.project-base span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-base strong {
+  font-size: 18px;
+  color: #efad61;
+  margin-left: auto;
+  font-weight: 600;
+}
+.project-base strong.aligned,
+.pending-counts .ok {
+  color: var(--green);
+}
+.pending-counts {
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.pending-counts b {
+  font-weight: 550;
+  display: inline;
+}
+.pending-counts .files {
+  color: var(--red);
+}
+.pending-counts .out {
+  color: #86baff;
+}
+.pending-counts .incoming {
+  color: var(--amber);
+}
+.pending-counts.divergent .out,
+.pending-counts.divergent .incoming {
+  color: var(--purple);
+}
+.tree-open .pending-counts,
+.worktree-tabs [role='tab'] .pending-counts {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  overflow: visible;
+}
+.worktree-tabs [role='tab'] {
+  max-width: min(232px, 83%);
+}
+.pending-counts .project-outgoing {
+  font-weight: 600;
+  padding: 3px 4px;
+  margin: -3px -4px;
+  border-radius: 4px;
+}
+.pending-counts .project-outgoing:hover {
+  background: #86baff22;
+  text-decoration: underline;
+}
+.tree-dialog.outgoing-dialog {
+  width: min(660px, 94vw);
+}
+.outgoing-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.outgoing-dialog strong {
+  color: #86baff;
+}
+.outgoing-list {
+  margin-top: 14px;
+  overflow: auto;
+}
+.outgoing-list section {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+}
+.outgoing-list section + section {
+  margin-top: 10px;
+}
+.outgoing-list h3,
+.outgoing-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.outgoing-list h3 {
+  align-items: center;
+  margin-bottom: 4px;
+}
+.outgoing-list h3 svg,
+.outgoing-list small {
+  color: var(--accent);
+  flex: none;
+}
+.outgoing-list ul {
+  padding: 0;
+  margin: 8px 0;
+  user-select: text;
+}
+.outgoing-list li {
+  padding: 4px 0;
+  font-size: 12px;
+}
+.outgoing-list code {
+  color: #86baff;
+}
+.outgoing-list li small {
+  color: var(--purple);
+  margin-left: auto;
+}
+.outgoing-dialog footer p {
+  margin-right: auto;
+}

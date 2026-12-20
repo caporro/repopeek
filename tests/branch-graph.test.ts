@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBranchGraph } from '../src/shared/branch-graph';
+import { buildBranchGraph, expandBadges } from '../src/shared/branch-graph';
 import { graphOffsets, graphRowHeight, rowAt, badgeCenter } from '../src/shared/graph-layout';
 import { buildCommitGraph } from '../src/shared/commit-graph';
 import { filterGraph, graphLookup, resolvePin } from '../src/shared/graph-view';
@@ -48,58 +48,100 @@ test('a stale local main leaves the default lane to origin/main while the pin re
   }
 });
 
-test('linear, fast-forwarded and coincident tips have their own lanes without new commits or parents', () => {
-  const { rows, columns } = buildBranchGraph(ops.commits, { ...options, pin: auto });
-  const original = buildCommitGraph(ops.commits, 'prod');
+test('labels never add columns or parent edges even on a long linear history', () => {
+  for (const pin of [auto, undefined, 'refs/heads/main', 'refs/heads/ui']) {
+    const graph = buildBranchGraph(ops.commits, { ...options, pin });
+    const raw = buildCommitGraph(ops.commits, pin ? lookup.tips.get(pin) : undefined);
+    assert.deepEqual(
+      graph.rows.map(({ badges, ...row }) => row),
+      raw.rows,
+    );
+    assert.equal(graph.columns, raw.columns);
+    assert.deepEqual(
+      graph.rows[4].badges?.map((b) => b.name),
+      pin === 'refs/heads/ui' ? ['ui', 'deploy', 'board'] : ['deploy', 'ui', 'board'],
+    );
+    assert.equal(graph.rows[0].badges?.length, 1);
+    assert.equal(graph.rows[0].badges?.[0].remote?.name, 'origin/work');
+    assert.equal(graphRowHeight(graph.rows[0]), 28);
+  }
+  const commits = Array.from({ length: 300 }, (_, i) =>
+    commit(String(i), i === 299 ? [] : [String(i + 1)], [String(i)], ['origin/' + i]),
+  );
+  assert.equal(buildBranchGraph(commits, options).columns, 1);
+});
+
+test('LoadMission: two independent tips stay visible until their common parent on pinned main', () => {
+  const commits = [
+    commit('audit', ['main'], ['audit'], ['origin/audit']),
+    commit('tests', ['main'], ['tests'], ['origin/tests']),
+    commit('main', [], ['main'], ['origin/main']),
+  ];
+  const { rows, columns } = buildBranchGraph(commits, { current: 'audit', pin: 'refs/heads/main' });
+  assert.equal(columns, 3);
   assert.deepEqual(
-    rows.map(({ badges, segments, ...row }) => row),
-    original.rows,
+    rows.map((r) => r.column),
+    [1, 2, 0],
   );
   assert.deepEqual(
-    rows.slice(0, 3).map((row) => row.column),
-    [1, 0, 0],
+    rows.map((r) => r.badges?.length),
+    [1, 1, 1],
   );
   assert.deepEqual(
-    rows[0].badges?.map((b) => b.name),
+    rows[2].edges.map((e) => [e.from, e.to, e.end]),
+    [
+      [1, 0, 'node'],
+      [2, 0, 'node'],
+    ],
+  );
+});
+
+test('Lume: a real merge keeps two parents and three references on two labels', () => {
+  const commits = [
+    commit('merge', ['a', 'b'], ['deploy', 'main'], ['origin/main']),
+    commit('a', ['base']),
+    commit('b', ['base']),
+    commit('base', []),
+  ];
+  const graph = buildBranchGraph(commits, { current: 'main', pin: 'refs/remotes/origin/main' });
+  const row = graph.rows[0];
+  assert.equal(row.column, 0);
+  assert.equal(graph.columns, 2);
+  assert.equal(row.edges.length, 2);
+  assert.deepEqual(
+    row.badges?.map((b) => b.name),
+    ['main', 'deploy'],
+  );
+  assert.equal(row.badges?.[0].remote?.pinned, true);
+  assert.equal(row.badges?.[0].current, true);
+  assert.deepEqual(
+    expandBadges(row.badges!).map((b) => b.name),
+    ['main', 'origin/main', 'deploy'],
+  );
+});
+
+test('filters act on local and remote refs separately and a fetch can split the pair', () => {
+  for (const hidden of ['refs/heads/work', 'refs/remotes/origin/work']) {
+    const view = filterGraph(ops, lookup, 'work', { hidden: [hidden], solo: [] });
+    const labels = buildBranchGraph(view.commits, options).rows[0].badges!;
+    assert.deepEqual(
+      labels.map((b) => b.name),
+      [hidden.startsWith('refs/heads/') ? 'origin/work' : 'work'],
+    );
+    assert(!labels[0].remote);
+  }
+  const split = buildBranchGraph(
+    [commit('new', ['old'], ['work']), commit('old', [], [], ['origin/work'])],
+    options,
+  );
+  assert.equal(split.columns, 1);
+  assert.deepEqual(
+    split.rows.map((r) => r.badges?.[0].name),
     ['work', 'origin/work'],
   );
-  assert.notEqual(rows[0].badges?.[1].lane?.column, rows[0].column);
-  assert.equal(rows[1].segments?.[0].part, 'join');
-  assert.equal(rows[3].segments?.length, 1);
-  const lanes = rows[4].badges!.map((b) => b.lane!);
-  assert.deepEqual(
-    lanes.map((lane) => lane.name),
-    ['deploy', 'ui', 'board'],
-  );
-  assert.equal(new Set([rows[4].column, ...rows[4].segments!.map((s) => s.column)]).size, 5);
-  assert.equal(new Set([rows[4].color, ...rows[4].segments!.map((s) => s.color)]).size, 5);
-  assert.equal(columns, 5);
-  assert.deepEqual(
-    rows[5].segments?.map((s) => s.column),
-    lanes.map((l) => l.column),
-  );
-  assert.equal(rows[6].segments, undefined);
-  assert.equal(rows[7].segments?.[0].part, 'root');
 });
 
-test('manual pin, no pin and hidden branches do not collapse other visible tips', () => {
-  for (const pin of [undefined, 'refs/heads/main', 'refs/heads/ui']) {
-    const { rows } = buildBranchGraph(ops.commits, { ...options, pin });
-    assert(rows[1].badges?.[0].lane);
-    assert(rows[3].badges?.[0].lane);
-    assert.equal(new Set(rows[4].badges?.map((b) => b.lane?.column ?? rows[4].column)).size, 3);
-  }
-  const visible = filterGraph(ops, lookup, 'work', { hidden: ['refs/heads/ui'], solo: [] });
-  const filtered = buildBranchGraph(visible.commits, { ...options, pin: auto });
-  assert.deepEqual(
-    filtered.rows[4].badges?.map((b) => b.name),
-    ['deploy', 'board'],
-  );
-  const solo = filterGraph(ops, lookup, 'work', { hidden: [], solo: ['refs/heads/ui'] });
-  assert.equal(buildBranchGraph(solo.commits, options).columns, 1);
-});
-
-test('a new topic at the same SHA as origin/main has a separate lane all the way up to WIP', () => {
+test('WIP on a shared commit follows its actual HEAD even when the pinned name differs', () => {
   const commits = [
     commit('other', ['tip'], ['other']),
     commit('tip', ['base'], ['topic'], ['origin/main']),
@@ -111,70 +153,55 @@ test('a new topic at the same SHA as origin/main has a separate lane all the way
     pending: true,
     head: 'tip',
   });
-  assert.equal(rows[0].hash, 'wip');
-  assert.equal(rows[2].badges?.[1].pinned, true);
-  assert.equal(rows[2].column, 0);
-  assert.equal(rows[2].badges?.[0].lane?.column, rows[0].column);
-  assert.notEqual(rows[0].column, rows[1].column);
-  assert.notEqual(rows[0].column, rows[2].column);
   assert.deepEqual(
-    rows.flatMap((r) => r.segments!.map((s) => s.part)),
-    ['wip', 'through', 'head', 'tip', 'join'],
+    rows.map((r) => r.column),
+    [0, 1, 0, 0],
   );
-  assert(rows.every((r) => r.segments!.every((s) => s.color === rows[0].color)));
+  assert.equal(rows[2].badges?.[1].pinned, true);
+  assert.equal(rows[0].hash, 'wip');
+  assert.equal(rows[0].edges.length, 1);
+  assert.equal(rows[2].edges.filter((e) => e.end === 'node').length, 2);
 });
 
-test('natural merge lanes, interleaved histories and the shared commit are kept distinct', () => {
-  const commits = [
-    commit('merge', ['a', 'feature'], ['main']),
-    commit('a', ['root'], ['topic']),
-    commit('feature', ['root'], ['feature']),
-    commit('root', []),
-  ];
-  const { rows } = buildBranchGraph(commits, { ...options, pin: 'refs/heads/main' });
-  assert.equal(rows[0].edges.length, 2);
-  assert.equal(rows[2].badges?.[0].lane, undefined);
-  assert.equal(rows[2].segments?.[0].part, 'through');
-  assert.equal(rows[2].segments?.[0].column, rows[1].badges?.[0].lane?.column);
-  assert.notEqual(rows[2].segments?.[0].column, rows[2].column);
-  assert.equal(rows[3].segments?.[0].part, 'join');
-});
-
-test('width depends on simultaneous branches, and ordinary WIP follows the active branch', () => {
-  const commits = Array.from({ length: 300 }, (_, i) =>
-    commit(String(i), i === 299 ? [] : [String(i + 1)], [String(i)]),
-  );
+test('independent WIPs sharing a pinned HEAD converge without swallowing a different branch', () => {
+  const commits = [commit('topic', ['main'], ['topic']), commit('main', [], ['main', 'other'])];
   const graph = buildBranchGraph(commits, {
-    current: '0',
-    pending: true,
-    head: '0',
-    pin: 'refs/heads/1',
+    current: 'main',
+    pin: 'refs/heads/main',
+    worktrees: [
+      { path: '/main', head: 'main' },
+      { path: '/topic', head: 'topic' },
+      { path: '/other', head: 'main' },
+    ],
   });
-  assert.equal(graph.columns, 3);
-  assert.equal(graph.rows[0].column, graph.rows[1].column);
-  assert.equal(graph.rows[0].color, graph.rows[1].color);
-  assert.equal(graph.rows[0].edges.length, 1);
+  assert.deepEqual(
+    graph.rows.map((r) => r.hash),
+    ['wip:/main', 'wip:/topic', 'wip:/other', 'topic', 'main'],
+  );
+  assert.deepEqual(
+    graph.rows.map((r) => r.column),
+    [0, 1, 2, 1, 0],
+  );
+  assert.equal(graph.rowForHash('main')!.edges.filter((e) => e.end === 'node').length, 3);
+  assert.equal(graph.rowForHash('topic')!.edges.filter((e) => e.end === 'node').length, 1);
+  assert.equal(graph.rowForHash('main')!.badges!.length, 2);
 });
 
-test('WorkLume: all four labels have a position, just one real commit and no synthetic tag lane', () => {
+test('same-name tags, different names, and additional remotes remain individually visible', () => {
   const local = 'codex/worklume-test-https';
   const commits = [
-    commit('12947ba', ['7493f52'], [local], ['origin/' + local, 'origin/v2.0'], ['v2.0.24-full']),
-    commit('7493f52', ['left', 'right']),
-    commit('left', ['base']),
-    commit('right', ['base']),
-    commit('base', []),
+    commit('tip', [], [local], ['origin/' + local, 'fork/' + local, 'origin/v2.0'], ['v2.0.24-full', local]),
   ];
-  const graph = buildBranchGraph(commits, { current: 'fix' });
-  const row = graph.rowForHash('12947ba')!;
-  assert.equal(graph.rows.length, commits.length);
-  assert.equal(row.badges?.length, 4);
-  assert.equal(new Set(row.badges?.map((b) => b.lane?.color ?? row.color)).size, 3);
-  assert.equal(new Set(row.badges?.map((b) => b.lane?.column ?? row.column)).size, 3);
-  assert.equal(row.badges?.at(-1)?.lane, undefined);
-  assert.equal(row.badges?.at(-1)?.kind, 'tag');
-  assert.equal(graphRowHeight(row), badgeCenter(3) + 14);
-  assert.equal(graph.rows[1].edges.filter((e) => e.start === 'node').length, 2);
+  const graph = buildBranchGraph(commits, { current: 'fix', pin: 'refs/remotes/origin/' + local });
+  const row = graph.rowForHash('tip')!;
+  assert.equal(graph.columns, 1);
+  assert.equal(row.badges?.length, 5);
+  assert.equal(row.badges?.[0].remote?.pinned, true);
+  assert.deepEqual(
+    row.badges?.map((b) => b.kind),
+    ['branch', 'remote', 'remote', 'tag', 'tag'],
+  );
+  assert.equal(graphRowHeight(row), badgeCenter(4) + 14);
 });
 test('variable-height lookup tracks row boundaries, WIP and jumps across long histories', () => {
   const commits = Array.from({ length: 500 }, (_, i) =>

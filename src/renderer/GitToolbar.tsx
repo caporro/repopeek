@@ -1,20 +1,22 @@
 import type { RepositoryOverview } from '../shared/types';
 import { Icon } from './ui';
 
-export type GitOperation = 'fetch' | 'push' | 'pull' | 'stash' | 'restore' | 'switch';
+export type GitOperation = 'fetch' | 'push' | 'pull' | 'stash' | 'restore' | 'switch' | 'worktree';
 const labels: Record<GitOperation, string> = {
   fetch: 'Fetch in corso…',
   push: 'Push in corso…',
   pull: 'Pull in corso…',
   stash: 'Salvataggio stash…',
   restore: 'Ripristino stash…',
-  switch: 'Cambio branch…',
+  switch: 'Checkout in corso…',
+  worktree: 'Creazione worktree…',
 };
 export function GitToolbar({
   status,
   busy,
   operation,
   message,
+  onAbort,
   onFetch,
   onPush,
   onPull,
@@ -24,6 +26,7 @@ export function GitToolbar({
   busy: boolean;
   operation?: GitOperation;
   message?: string;
+  onAbort?: () => void;
   onFetch: () => void;
   onPush: () => void;
   onPull: () => void;
@@ -44,7 +47,7 @@ export function GitToolbar({
       </button>
       <button
         onClick={onPush}
-        disabled={busy || unavailable || detached || conflicts}
+        disabled={busy || unavailable || !!onAbort || detached || conflicts}
         title="Invia il branch corrente al remoto"
       >
         <Icon name="push" />
@@ -52,7 +55,7 @@ export function GitToolbar({
       </button>
       <button
         onClick={onPull}
-        disabled={busy || unavailable || detached || status.state === 'dirty'}
+        disabled={busy || unavailable || !!onAbort || detached || status.state === 'dirty'}
         title={
           status.state === 'dirty'
             ? 'Salva prima le modifiche con un commit o uno stash'
@@ -64,13 +67,18 @@ export function GitToolbar({
       </button>
       <button
         onClick={onStash}
-        disabled={busy || unavailable || conflicts}
+        disabled={busy || unavailable || !!onAbort || conflicts}
         aria-haspopup="dialog"
         title="Salva o ripristina le modifiche locali"
       >
         <Icon name="stash" />
         Stash
       </button>
+      {onAbort && (
+        <button disabled={busy} onClick={onAbort}>
+          Annulla merge…
+        </button>
+      )}
       <span className="git-operation-status" role="status" title={message}>
         {operation && <span className="spinner" />}
         {operation ? labels[operation] : message}

@@ -105,7 +105,8 @@ try {
       preferences: { theme: 'light', selectedRepository: first },
     }),
   );
-  child = spawn(path.resolve('src-tauri/target/debug/repopeek'), [], {
+  // Only this test process requests the always-visible macOS scrollbars.
+  child = spawn(path.resolve('src-tauri/target/debug/repopeek'), ['-AppleShowScrollBars', 'Always'], {
     stdio: 'inherit',
     env: { ...process.env, REPOPEEK_USER_DATA: profile, REPOPEEK_SMOKE_REPORT: report },
   });

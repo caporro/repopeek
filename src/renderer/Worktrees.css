@@ -1,0 +1,339 @@
+.tree-toggle,
+.tree-stale,
+.tree-line,
+.tree-open,
+.tree-tools,
+.tree-dialog footer,
+.tree-directory {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tree-toggle {
+  flex: none;
+  padding: 3px 5px;
+  color: var(--muted);
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  gap: 3px;
+}
+.tree-toggle:hover,
+.tree-toggle[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--bg);
+}
+.tree-list {
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  padding: 4px 5px 5px 10px;
+  cursor: default;
+}
+.tree-line {
+  border-radius: 5px;
+  padding-right: 3px;
+  gap: 1px;
+}
+.tree-line.active {
+  background: var(--selected);
+  color: var(--accent);
+}
+.tree-line:hover {
+  background: var(--hover);
+}
+.tree-open {
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+  gap: 8px;
+  text-align: left;
+  font-size: 11px;
+}
+.tree-open svg,
+.tree-open em {
+  flex: none;
+}
+.tree-open span {
+  min-width: 0;
+  flex: 1;
+}
+.tree-open b,
+.tree-open small,
+.point-menu strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-open b {
+  font-weight: 500;
+}
+.tree-open small {
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+  direction: rtl;
+  text-align: left;
+}
+.tree-open em {
+  font-size: 11px;
+  color: var(--green);
+  font-style: normal;
+}
+.tree-open em.dirty,
+.tree-dialog .caution,
+.tree-stale {
+  color: var(--amber);
+}
+.tree-stale {
+  font-size: 11px;
+  padding: 8px;
+}
+.tree-dialog,
+.point-menu {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.tree-dialog {
+  width: min(490px, 94vw);
+  max-height: 90vh;
+  padding: 23px;
+}
+.tree-dialog::backdrop {
+  background: #0008;
+}
+.tree-dialog h2 {
+  font-size: 16px;
+  margin-bottom: 16px;
+}
+.tree-dialog p,
+.tree-dialog dl,
+.tree-directory,
+.tree-review {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.tree-dialog dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  padding: 12px;
+  background: var(--bg);
+  border-radius: 6px;
+}
+.tree-dialog dd {
+  margin: 0;
+  color: var(--text);
+  user-select: text;
+}
+.tree-dialog label {
+  display: grid;
+  gap: 7px;
+  margin: 14px 0;
+  font-size: 12px;
+}
+.tree-dialog input:not([type='checkbox']),
+.tree-dialog select {
+  width: 100%;
+  padding: 8px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.tree-dialog label.tree-track {
+  display: flex;
+  align-items: center;
+  accent-color: var(--green);
+}
+.tree-dialog footer {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.tree-dialog button {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.tree-dialog button:not(.primary-button) {
+  background: var(--hover);
+}
+.tree-dialog button:hover:not(:disabled) {
+  filter: brightness(1.25);
+}
+.tree-dialog button.danger {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+.tree-directory {
+  justify-content: space-between;
+}
+.tree-directory button {
+  flex: none;
+}
+.tree-tools {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.tree-review {
+  margin: 14px 0;
+  max-height: 40vh;
+  overflow: auto;
+}
+.tree-review section {
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+}
+.tree-review b {
+  color: var(--text);
+}
+.point-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+}
+.point-menu {
+  position: absolute;
+  display: grid;
+  padding: 5px;
+  width: 268px;
+  border-radius: 8px;
+  outline: none;
+}
+.point-menu strong {
+  padding: 6px 9px;
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 0;
+}
+.point-menu button {
+  text-align: left;
+  font-size: 12px;
+  padding: 7px 9px;
+  border-radius: 4px;
+}
+.point-menu button:hover:not(:disabled) {
+  background: var(--selected);
+  color: var(--accent);
+}
+.point-menu hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 4px 0;
+}
+
+.worktree-tabs {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+.worktree-tabs [role='tablist'] {
+  display: flex;
+  flex: 1;
+  overflow-x: auto;
+  min-width: 0;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.worktree-tabs [role='tablist']::-webkit-scrollbar {
+  display: none;
+}
+.worktree-tabs button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  height: 34px;
+}
+.worktree-tabs [role='tab'] {
+  padding: 0 12px;
+  max-width: min(212px, 65%);
+  border-right: 1px solid var(--border);
+}
+.worktree-tabs [role='tab'] span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.worktree-tabs svg {
+  flex: none;
+}
+.worktree-tabs button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.worktree-tabs [role='tab'][aria-selected='true'] {
+  background: var(--selected);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+  font-weight: 600;
+}
+.worktree-tabs [data-active-tree] {
+  color: var(--text);
+}
+.worktree-tabs [data-active-tree] > svg:first-child {
+  color: var(--accent);
+}
+.worktree-tabs .tab-scroll {
+  width: 24px;
+  padding: 0;
+}
+.worktree-tabs .tab-scroll.right svg {
+  transform: rotate(180deg);
+}
+.worktree-tabs .tab-scroll:disabled {
+  opacity: 0.22;
+}
+.point-menu button {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.point-menu {
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tree-dialog:has(.merge-form) {
+  width: min(590px, 94vw);
+}
+.merge-form p {
+  margin: 10px 0;
+}
+.merge-form details {
+  margin-top: 8px;
+  font-size: 12px;
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.merge-form summary {
+  cursor: pointer;
+}
+.merge-form details > div {
+  max-height: 133px;
+  overflow: auto;
+  user-select: text;
+  line-height: 1.55;
+  margin-top: 8px;
+}
+.merge-form code {
+  color: var(--muted);
+}
+.merge-form .merge-ok {
+  color: var(--green);
+}

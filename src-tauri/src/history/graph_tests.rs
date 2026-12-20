@@ -47,7 +47,7 @@ impl Fixture {
     }
 
     fn index(&self) -> GraphIndex {
-        get_graph_index(&self.0).unwrap()
+        get_graph_index(&self.0, false).unwrap()
     }
 }
 

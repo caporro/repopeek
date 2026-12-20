@@ -18,6 +18,26 @@
   --red: #eb8892;
   --purple: #b79aea;
   --shadow: 0 12px 50px #0008;
+  scrollbar-color: var(--faint) var(--bg);
+}
+/* Older WKWebView versions only expose the WebKit scrollbar parts. */
+@supports not (scrollbar-color: red blue) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: var(--bg);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--faint);
+    border: 3px solid var(--bg);
+    border-radius: 6px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--muted);
+  }
 }
 * {
   box-sizing: border-box;
@@ -1444,34 +1464,6 @@ kbd {
 .repo-state-metadata .repo-branch {
   margin-top: 0;
 }
-.repo-state-indicator {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  flex-shrink: 0;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.repo-state-aligned {
-  display: inline-flex;
-  align-self: center;
-  color: var(--green);
-}
-.repo-state-ahead {
-  font-size: 36px;
-  font-weight: 550;
-  letter-spacing: -1px;
-  color: #efad61;
-}
-.repo-state-pending {
-  color: var(--red);
-  font-size: 21px;
-  font-weight: 650;
-}
-.repo-state-unknown {
-  color: var(--faint);
-  font-size: 28px;
-}
 .pending-badge {
   flex-shrink: 0;
   color: var(--amber);
@@ -1526,6 +1518,8 @@ kbd {
   gap: 6px;
 }
 .repository-sidebar .repo-name {
+  min-width: 0;
+  margin-right: auto;
   font-size: 14px;
 }
 .repo-select {
@@ -1547,14 +1541,8 @@ kbd {
 .repository-sidebar .repo-state-row {
   margin-top: 3px;
 }
-.repository-sidebar .repo-state-indicator {
-  align-self: center;
-}
 .repo-menu {
   flex: none;
-}
-.repo-name + .repo-menu {
-  margin-left: auto;
 }
 .repo-menu-trigger.icon-button {
   width: 24px;
@@ -1899,11 +1887,11 @@ kbd {
 }
 .graph-row .graph-message,
 .graph-row > .graph-refs,
-.graph-row .graph-lanes :is(circle, .branch-tip, [data-tag]) {
+.graph-row .graph-lanes circle {
   transition: opacity 0.12s;
 }
 .graph-row.unrelated:not(.selected) :is(.graph-message, .graph-refs),
-.graph-row.unrelated .graph-lanes :is(circle, .branch-tip, [data-tag]) {
+.graph-row.unrelated .graph-lanes circle {
   opacity: 0.42;
 }
 .graph-row.related:not(.selected) {
@@ -1947,9 +1935,6 @@ kbd {
   display: block;
   overflow: visible;
 }
-.branch-tip:hover {
-  fill: var(--text);
-}
 .graph-refs {
   min-width: 0;
   display: flex;
@@ -1985,6 +1970,45 @@ kbd {
   border-right: 2px solid var(--lane-color);
   font-size: 11px;
   padding: 2px 4px;
+}
+.graph-row .ref-group .ref-badge {
+  padding: 0 2px;
+  gap: 1px;
+}
+.graph-row .ref-badge button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border-radius: 3px;
+  padding: 0;
+}
+.graph-row .ref-name {
+  min-width: 0;
+  gap: 3px;
+}
+.graph-row .ref-origin,
+.graph-row .ref-pin {
+  flex: none;
+  width: 18px;
+}
+.graph-row .ref-pin {
+  color: var(--muted);
+}
+.graph-row .ref-pin[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--lane-0) 23%, var(--panel));
+  color: var(--lane-0);
+}
+.graph-row .ref-pin[aria-pressed='true'] svg {
+  fill: currentColor;
+}
+.graph-row .ref-pin:hover {
+  color: var(--text);
+}
+.point-menu .point-pin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .graph-row .ref-group button:hover,
 .graph-row .ref-group button:focus-visible {

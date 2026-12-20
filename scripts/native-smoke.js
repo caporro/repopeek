@@ -102,6 +102,11 @@
     });
     const graph = api.getGraphIndex;
     api.getGraphIndex = async (...args) => ({ ...(await graph(...args)), githubRepo: 'caporro/kinetios' });
+    const inventory = api.inventory;
+    api.inventory = async (repo) => ({
+      ...(await inventory(repo)),
+      githubRepo: repo === path ? 'caporro/kinetios' : null,
+    });
     let configured = ['wn4', 'wn5'];
     api.configuredHosts = async () => configured;
     api.hostStatus = async (host) => {
@@ -281,6 +286,11 @@
       'salto al runtime sul grafo',
     );
     check('SHA esatto nel grafo', node('.graph-row.selected').dataset.hash === sha);
+    const base = await wait(() => node('.repo-strip.selected .project-base'), 'produzione in sidebar');
+    check(
+      'Conteggio di progetto rispetto alla produzione',
+      base.textContent.includes('Prod · v2.0.4') && base.querySelector('strong').textContent === '130',
+    );
   }
   async function run() {
     await wait(
@@ -295,6 +305,8 @@
     const first = state.settings.repositories[0].path;
     const second = state.settings.repositories[1].path;
     graphStorageKeys.push('repopeek.graph.' + first, 'repopeek.graph.' + second);
+    for (const root of [first, second])
+      graphStorageKeys.push('repopeek.worktree.' + root, 'repopeek.worktreeMode.' + root);
     check(
       'WebKit senza Node/Electron nel renderer',
       typeof window.require === 'undefined' && typeof window.process === 'undefined',
@@ -384,16 +396,47 @@
       document.querySelector('[aria-label="Vai a HEAD"]').click();
       await wait(() => selectedHash() === page.head && !search.value, 'ritorno a HEAD');
       check('HEAD selezionato sulla corsia principale', row(page.head).classList.contains('is-pinned'));
-      const branchTip = () => row(page.head)?.querySelector('[data-tip="feature/preview"]');
+      const localPin = (name) =>
+        row(page.head).querySelector('[data-ref-key="branch:' + name + '"] .ref-pin');
+      const pinSelect = document.querySelector('[aria-label="Branch fissato a sinistra"]');
+      const previewPin = localPin('feature/preview');
+      const bounds = previewPin.getBoundingClientRect();
       check(
-        'Il branch sullo stesso SHA ha un ramo separato e un solo nodo di commit',
-        branchTip()?.getBoundingClientRect().left >
-          row(page.head).querySelector('.graph-lanes circle').getBoundingClientRect().right &&
-          row(page.head).querySelectorAll('.graph-lanes circle').length === 1 &&
-          row(page.head).querySelectorAll('.branch-tip').length === 2 &&
-          row(page.head).querySelectorAll('[data-tag="v1.0"]').length === 1,
+        'Una punta per commit e puntine visibili anche sui branch liberi',
+        row(page.head).querySelectorAll('.graph-lanes circle').length === 1 &&
+          row(page.head).querySelectorAll('.branch-tip,.tag .ref-pin').length === 0 &&
+          row(page.head).querySelectorAll('.ref-pin').length === 2 &&
+          localPin('main').getAttribute('aria-pressed') === 'true' &&
+          previewPin.getAttribute('aria-pressed') === 'false' &&
+          bounds.width >= 14 &&
+          previewPin.contains(
+            document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2),
+          ),
       );
-
+      previewPin.click();
+      await wait(() => pinSelect.value === 'refs/heads/feature/preview', 'pin dal nome del branch');
+      localPin('feature/preview').click();
+      await wait(() => !pinSelect.value && !document.querySelector('.graph-pin'), 'sgancio dalla puntina');
+      pinSelect.value = 'refs/remotes/origin/main';
+      pinSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(
+        () => localPin('main').title === 'Sgancia origin/main',
+        'riferimento remoto fissato sul gruppo',
+      );
+      row(page.head)
+        .querySelector('.ref-origin')
+        .dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 440, clientY: 270 }),
+        );
+      const unpin = await wait(() => document.querySelector('.point-pin'), 'sgancio dal menu del globo');
+      check(
+        'Il menu del globo agisce sul remoto',
+        unpin.textContent === 'Sgancia' &&
+          document.querySelector('.point-menu strong').textContent === 'origin/main',
+      );
+      unpin.click();
+      await wait(() => !pinSelect.value && !document.querySelector('.point-menu'), 'pin remoto rimosso');
+      check('Il pin non cambia il commit selezionato', selectedHash() === page.head);
       const picker = document.querySelector('[aria-label="Branch e tag"]');
       const refAction = (name, action) =>
         document.querySelector(`.graph-ref-entry[data-ref="refs/heads/${name}"] [data-action="${action}"]`);
@@ -417,7 +460,10 @@
       refAction('feature/preview', 'solo').click();
       await wait(() => shownCommits(65) && !document.querySelector('.wip-row'), 'Solo sul branch preview');
       check('Solo nasconde WIP e cronologia estranea', !row(sideHash) && row(page.head));
-      check('Solo conserva la corsia del branch senza duplicarne la punta', !branchTip());
+      check(
+        'Solo conserva la corsia del branch senza duplicarne la punta',
+        row(page.head).querySelectorAll('.ref-badge').length === 1 && !!localPin('feature/preview'),
+      );
       refAction('feature/preview', 'solo').click();
       await wait(() => shownCommits(66), 'disattivazione Solo');
       refAction('feature/incompatible', 'hide').click();
@@ -448,9 +494,10 @@
     const mainBadge = document.querySelector('.graph-row [data-branch="main"]');
     const refRow = mainBadge.closest('.graph-row');
     check(
-      'Locale e upstream separati con icone distinte',
+      'Locale e origin allineati condividono una sola etichetta con due icone',
       mainBadge.textContent === 'main' &&
-        refRow.querySelector('.ref-badge.remote')?.textContent === 'origin/main' &&
+        !!mainBadge.closest('.ref-badge').querySelector('.ref-origin[data-ref-key="remote:origin/main"]') &&
+        !refRow.querySelector('.ref-badge.remote') &&
         document.querySelector('.graph-sync').textContent.includes('↑0 ↓0'),
     );
     const divider = document.querySelector('[aria-label="Larghezza branch e tag"]');
@@ -470,18 +517,21 @@
     await wait(() => lanes.getBoundingClientRect().width === width + 10, 'ridimensionamento del grafo');
     graphDivider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await wait(() => lanes.getBoundingClientRect().width === width, 'reset larghezza grafo');
-    const badgeBounds = mainBadge.getBoundingClientRect();
-    const line = lanes.querySelector('path');
+    const badgeBounds = mainBadge.closest('.ref-badge').getBoundingClientRect();
+    const line = lanes.querySelector('[data-node-link]');
     const nodeBounds = lanes.querySelector('circle').getBoundingClientRect();
     const connector = line.getBoundingClientRect();
     const nearly = (x, y) => Math.abs(x - y) <= 1;
     check(
       'Etichetta, segmento e centro del nodo allineati e dello stesso colore',
-      nearly(badgeBounds.right, connector.left) &&
+      nearly(badgeBounds.right + 6, connector.left) &&
         nearly(connector.right, nodeBounds.left + nodeBounds.width / 2) &&
         nearly(connector.top, nodeBounds.top + nodeBounds.height / 2) &&
-        nearly(badgeBounds.top + badgeBounds.height / 2, connector.top) &&
-        getComputedStyle(mainBadge).borderRightColor === getComputedStyle(line).stroke,
+        nearly(
+          refRow.getBoundingClientRect().top + refRow.getBoundingClientRect().height / 2,
+          connector.top,
+        ) &&
+        getComputedStyle(mainBadge.closest('.ref-badge')).borderRightColor === getComputedStyle(line).stroke,
     );
     check(
       'Cerchio tratteggiato del WIP distinto dal commit ordinario',
@@ -499,8 +549,8 @@
     const preview = refRow.querySelector('[data-branch="feature/preview"]');
     const badges = [...refRow.querySelectorAll('.ref-badge')];
     check(
-      'Quattro riferimenti leggibili e collegati senza aprire un menu',
-      badges.length === 4 &&
+      'Quattro riferimenti raggruppati in tre etichette connesse a un solo nodo',
+      badges.length === 3 &&
         !refRow.querySelector('.ref-more') &&
         badges.every((item, i) => {
           const rect = item.getBoundingClientRect();
@@ -515,9 +565,11 @@
         }),
     );
     check(
-      'Colore del ramo condiviso uguale al suo badge',
-      getComputedStyle(preview).borderRightColor ===
-        getComputedStyle(refRow.querySelector('[data-tip="feature/preview"]')).stroke,
+      'Riferimenti dello stesso commit con un solo colore',
+      badges.every(
+        (item) =>
+          getComputedStyle(item).borderRightColor === getComputedStyle(lanes.querySelector('circle')).stroke,
+      ),
     );
     const previewBox = preview.getBoundingClientRect();
     check(
@@ -638,6 +690,29 @@
       () => document.querySelector('.graph-sync')?.textContent.includes('↑1 ↓0'),
       'contatore del commit locale',
     );
+    (
+      await wait(() => card.querySelector('.project-outgoing:not(:disabled)'), 'freccia del progetto')
+    ).click();
+    const activeGroup = await wait(
+      () => document.querySelector('.outgoing-list section[aria-label="main"]'),
+      'commit del branch attivo',
+    );
+    check(
+      'Pannello con upstream e titolo del commit attivo',
+      activeGroup.textContent.includes('origin/main') &&
+        activeGroup.textContent.includes('Native smoke commit'),
+    );
+    [...activeGroup.querySelectorAll('button')].find((b) => b.textContent === 'Push…').click();
+    const confirmPush = await wait(
+      () => document.querySelector('.tree-dialog .primary-button'),
+      'conferma dal pannello',
+    );
+    check(
+      'Il pannello chiede conferma anche per il push omonimo',
+      confirmPush.textContent === 'Conferma push' && !document.querySelector('.tree-dialog .caution'),
+    );
+    document.querySelector('.tree-dialog footer button').click();
+    await wait(() => !document.querySelector('.tree-dialog'), 'annullamento push dal pannello');
     toolbarButton('Fetch').click();
     await wait(
       () =>
@@ -692,6 +767,300 @@
       'Versione nella testata',
       /^v\d+\.\d+\.\d+$/.test(document.querySelector('.brand .version')?.textContent),
     );
+    {
+      const node = (selector) => document.querySelector(selector);
+      const button = (text) =>
+        [...document.querySelectorAll('.tree-dialog button, .point-menu button')].find(
+          (el) => el.textContent.trim() === text && !el.disabled,
+        );
+      const click = async (text) => (await wait(() => button(text), text)).click();
+      const context = async (label) => {
+        const el = await wait(
+          () =>
+            node('.graph-row [data-ref-key="remote:origin/main"]') &&
+            !node('.branch-picker select').disabled &&
+            node('.graph-row [data-ref-key="remote:origin/main"]'),
+          label,
+        );
+        el.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 440, clientY: 270 }),
+        );
+      };
+      await wait(() => card.querySelector('.project-base strong')?.textContent === '2', 'conteggio tag');
+      check(
+        'Commit unici su più branch e file separati dal tag',
+        card.querySelector('.pending-counts .files')?.textContent === '✎2',
+      );
+      card.querySelector('.project-outgoing').click();
+      const local = await wait(() => node('.outgoing-list section'), 'branch rimasto locale');
+      check(
+        'Dopo il push di main il pannello spiega il commit su un altro branch',
+        node('.outgoing-dialog strong').textContent.includes('1 commit distinto') &&
+          local.textContent.includes('feature/incompatible') &&
+          local.textContent.includes('Senza worktree') &&
+          local.textContent.includes('Senza upstream') &&
+          local.textContent.includes('Incompatible change') &&
+          !button('Push…') &&
+          button('Passa al branch') &&
+          button('Crea worktree…'),
+      );
+      await click('Confronta e integra…');
+      await wait(() => node('.merge-form select')?.value === 'main', 'confronto con main');
+      check(
+        'Il confronto dal pannello conserva la destinazione e il branch di origine',
+        node('.merge-form h2').textContent.includes('feature/incompatible → main'),
+      );
+      await click('Annulla');
+      await wait(() => !node('.tree-dialog'), 'chiusura del confronto');
+      await context('menu sul remoto');
+      await click('Crea worktree da qui…');
+      const input = await wait(() => node('.tree-dialog input[placeholder]'), 'nuovo branch');
+      setInput(input, 'newsletter');
+      node('.tree-track input').click();
+      await click('Crea e apri worktree');
+      await wait(
+        () => node('.branch-picker select')?.value === 'newsletter' && !toolbarButton('Push').disabled,
+        'apertura nuovo worktree',
+      );
+      const child = (await api.refresh()).worktrees[first].find((w) => w.branch === 'newsletter');
+      check(
+        'Nuovo worktree senza duplicare la scheda',
+        !!child &&
+          node('.worktree-tabs [aria-selected=true]')?.textContent.includes('newsletter') &&
+          document.querySelectorAll('.repo-strip').length === 2,
+      );
+      const activeTab = () => node('.worktree-tabs [aria-selected=true]');
+      const inTree = (label) =>
+        activeTab()?.textContent.includes(label) &&
+        node('.branch-picker select')?.value === label &&
+        !node('.branch-picker select').disabled;
+      await wait(() => inTree('newsletter'), 'scheda attiva del worktree');
+      const sidebar = node('.repository-sidebar');
+      const other = node('.repo-strip:not(.selected)');
+      const right = (el) => el.getBoundingClientRect().right;
+      sidebar.style.maxHeight = '100px';
+      try {
+        const menu = card.querySelector('.repo-menu-trigger');
+        const toggle = card.querySelector('.tree-toggle');
+        check(
+          'Menu allineati a destra con e senza selettore worktree',
+          sidebar.scrollHeight > sidebar.clientHeight &&
+            Math.abs(right(menu) - right(other.querySelector('.repo-menu-trigger'))) < 1 &&
+            Math.abs(right(menu) - right(card.querySelector('.repo-name-row'))) < 1 &&
+            right(toggle) <= menu.getBoundingClientRect().left,
+        );
+        if (CSS.supports('scrollbar-color', 'red blue')) {
+          check(
+            'Barre di scorrimento scure nella sidebar e nel grafo',
+            [sidebar, node('.graph-scroll')].every(
+              (el) => getComputedStyle(el).scrollbarColor === 'rgb(89, 97, 111) rgb(17, 19, 24)',
+            ),
+          );
+        }
+      } finally {
+        sidebar.style.removeProperty('max-height');
+      }
+      const tabs = node('.worktree-tabs');
+      check(
+        'Schede sopra il grafo',
+        tabs.querySelectorAll('[role=tab]').length === 3 &&
+          tabs.querySelector('[role=tab]').textContent.includes('Tutti i worktree') &&
+          tabs.getBoundingClientRect().bottom <= node('.history-graph').getBoundingClientRect().top,
+      );
+      await wait(
+        () =>
+          tabs.querySelector('.pending-counts .files') && activeTab().querySelector('.pending-counts .ok'),
+        'stato dei worktree',
+      );
+      check(
+        'Worktree principale con modifiche e push già completato',
+        tabs.querySelector('.pending-counts .files').textContent === '✎2' &&
+          !tabs.querySelector('.pending-counts .out') &&
+          card.querySelector('.pending-counts .out')?.textContent === '↑1',
+      );
+      tabs.querySelectorAll('[role=tab]')[1].click();
+      await wait(() => inTree('main'), 'scheda principale');
+      activeTab().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await wait(() => inTree('newsletter'), 'passaggio tra schede da tastiera');
+      node('[aria-label="Seleziona repository Second demo"]').click();
+      await wait(
+        () => !node('.worktree-tabs') && node('.repo-strip.selected') !== card,
+        'progetto senza worktree',
+      );
+      card.querySelector('.project-outgoing').click();
+      await wait(
+        () => inTree('newsletter') && node('.outgoing-list section'),
+        'ritorno al worktree selezionato',
+      );
+      check(
+        'La freccia di un altro progetto apre il pannello nel worktree ricordato',
+        node('.outgoing-dialog h2').textContent.includes('Native demo') &&
+          node('.outgoing-list').textContent.includes('feature/incompatible'),
+      );
+      await click('Chiudi');
+      await wait(() => !node('.tree-dialog'), 'chiusura del pannello');
+      check(
+        'Scheda salvata per singolo progetto',
+        localStorage.getItem('repopeek.worktree.' + first) === child.path &&
+          !localStorage.getItem('repopeek.worktree.' + second),
+      );
+      activeTab().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      await wait(() => button('Apri nel Finder'), 'gestione dal tab');
+      check(
+        'Il worktree attivo spiega perché non può essere eliminato',
+        !button('Rimuovi…') && node('.tree-dialog').textContent.includes('passa prima'),
+      );
+      await click('Annulla');
+      toolbarButton('Push').click();
+      await wait(() => button('Conferma push'), 'conferma verso branch diverso');
+      check(
+        'Conferma mostra origine e destinazione',
+        node('.tree-dialog').textContent.includes('newsletter') &&
+          node('.tree-dialog').textContent.includes('origin/main'),
+      );
+      await click('Annulla');
+      await wait(() => !node('.tree-dialog'), 'push annullato');
+      toolbarButton('Push').click();
+      await click('Conferma push');
+      await wait(
+        () => node('.git-operation-status').textContent.includes('Push completato'),
+        'push confermato sul remoto temporaneo',
+      );
+      const incompatible = await wait(
+        () => node('.graph-row [data-branch="feature/incompatible"]'),
+        'origine in conflitto',
+      );
+      incompatible.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 440, clientY: 270 }),
+      );
+      await click('Merge in newsletter…');
+      await wait(() => node('.merge-form .tree-track input'), 'conflitti simulati');
+      check(
+        'Conflitto segnalato e conferma bloccata',
+        !button('Conferma merge') && node('.merge-form details.caution').textContent.includes('code.ts'),
+      );
+      node('.merge-form .tree-track input').click();
+      await click('Conferma merge');
+      await wait(() => node('.merge-form h2')?.textContent.includes('Merge in sospeso'), 'merge in sospeso');
+      await click('Chiudi');
+      await wait(() => toolbarButton('Annulla merge…'), 'merge attivo nel worktree');
+      const allTab = () => node('.worktree-tabs [role=tab]');
+      const wip = (path) =>
+        [...document.querySelectorAll('.wip-row')].find((r) => r.dataset.worktree === path);
+      allTab().click();
+      await wait(() => wip(child.path) && wip(first), 'due WIP nello stesso grafo');
+      check(
+        'Tutti mantiene separati i WIP su uno stesso commit',
+        activeTab() === allTab() &&
+          wip(first).textContent.includes('2 file') &&
+          wip(child.path).textContent.includes('newsletter') &&
+          wip(child.path).classList.contains('selected') &&
+          document.querySelectorAll('.wip-row circle[stroke-dasharray]').length === 2,
+      );
+      wip(first).click();
+      const stageNew = '[aria-label="Aggiungi file new.txt allo staging"]';
+      const unstageNew = '[aria-label="Rimuovi file new.txt dallo staging"]';
+      await wait(
+        () => wip(first)?.classList.contains('selected') && node(stageNew) && !node(stageNew).disabled,
+        'WIP del principale',
+      );
+      setInput(node('[aria-label="Titolo commit"]'), 'Bozza solo principale');
+      node(stageNew).click();
+      await wait(() => node(unstageNew) && !node(unstageNew).disabled, 'staging nel principale da Tutti');
+      check(
+        'Staging sulla sola cartella selezionata',
+        (await api.getLocalStatus(first)).changes.some(
+          (c) => c.path === 'new.txt' && c.section === 'staged',
+        ) && (await api.getLocalStatus(child.path)).changes.some((c) => c.kind === 'conflict'),
+      );
+      node(unstageNew).click();
+      await wait(() => node(stageNew) && !node(stageNew).disabled, 'unstaging in Tutti');
+      node('.file-row[title="code.ts"]').click();
+      await wait(
+        () => node('.monaco-diff-editor .view-lines')?.textContent.includes('export'),
+        'diff da Tutti',
+      );
+      node('.back-button').click();
+      await wait(() => !node('.diff-panel'), 'ritorno ai WIP');
+      node('[aria-label="Seleziona repository Second demo"]').click();
+      await wait(() => !node('.worktree-tabs'), 'cambio progetto da Tutti');
+      card.querySelector('.repo-select').click();
+      await wait(() => wip(first) && wip(child.path), 'ripristino Tutti al cambio progetto');
+      check(
+        'Tutti salvato per progetto insieme al worktree operativo e alla bozza',
+        activeTab() === allTab() &&
+          localStorage.getItem('repopeek.worktreeMode.' + first) === 'all' &&
+          !localStorage.getItem('repopeek.worktreeMode.' + second) &&
+          node('[aria-label="Titolo commit"]').value === 'Bozza solo principale',
+      );
+      wip(child.path).click();
+      await wait(
+        () => wip(child.path)?.classList.contains('selected') && toolbarButton('Annulla merge…'),
+        'WIP del worktree in conflitto',
+      );
+      check(
+        'Il WIP selezionato cambia cartella senza uscire da Tutti né spostare la bozza',
+        activeTab() === allTab() &&
+          node('[aria-label="Titolo commit"]').value === '' &&
+          !node(stageNew) &&
+          node('.branch-picker select').value === 'newsletter',
+      );
+      node('.worktree-tabs [data-active-tree]').click();
+      await wait(
+        () => activeTab()?.textContent.includes('newsletter') && !wip(first),
+        'ritorno al singolo worktree',
+      );
+      check(
+        'La scheda singola sostituisce Tutti anche a parità di cartella',
+        !localStorage.getItem('repopeek.worktreeMode.' + first) &&
+          localStorage.getItem('repopeek.worktree.' + first) === child.path,
+      );
+      (await wait(() => toolbarButton('Annulla merge…'), 'annullamento nella barra Git')).click();
+      await click('Annulla merge');
+      await wait(
+        () => inTree('newsletter') && !toolbarButton('Annulla merge…') && !toolbarButton('Push').disabled,
+        'ripristino dopo annullamento',
+      );
+      const clean = await api.getLocalStatus(child.path);
+      check('Annullamento ripristina la destinazione', clean.state === 'clean' && clean.head === child.head);
+      await context('checkout remoto detached');
+      await click('Checkout in Detached HEAD…');
+      await click('Checkout detached');
+      await wait(
+        () =>
+          node('.branch-picker select')?.value.startsWith('Detached') &&
+          !node('.branch-picker select').disabled,
+        'detached attivo',
+      );
+      check(
+        'Detached disabilita Push e Pull',
+        toolbarButton('Push').disabled && toolbarButton('Pull').disabled,
+      );
+      const select = node('.branch-picker select');
+      select.value = 'main';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(() => button('Apri worktree'), 'scelta branch occupato');
+      check('Offre apertura e checkout detached', !!button('Checkout detached qui'));
+      await click('Apri worktree');
+      await wait(
+        () => node('.branch-picker select')?.value === 'main' && !node('.branch-picker select').disabled,
+        'ritorno alla cartella principale',
+      );
+      if (!node('.tree-list')) card.querySelector('.tree-toggle').click();
+      (await wait(() => node('.tree-line:not(.active) .icon-button'), 'azioni worktree')).click();
+      await click('Rimuovi…');
+      await click('Elimina cartella');
+      await wait(
+        () =>
+          !card.querySelector('.tree-toggle') && !node('.worktree-tabs') && !toolbarButton('Push').disabled,
+        'rimozione worktree',
+      );
+      check(
+        'Rimozione preserva branch e modifiche del principale',
+        (await api.getGraphIndex(first)).commits.some((c) => c.branches.includes('newsletter')) &&
+          (await api.getLocalStatus(first)).state === 'dirty',
+      );
+    }
     card.querySelector('.repo-menu-trigger').click();
     const menu = await wait(() => card.querySelector('.repo-menu-panel'), 'apertura menu repository');
     const actions = [...menu.querySelectorAll('button')];
@@ -783,6 +1152,52 @@
       check('Percorsi di mutazione validati', String(error).includes('non valido'));
     }
     await remoteChecks(api, second, (await api.getGraphIndex(second)).head);
+    {
+      const scroller = document.querySelector('.graph-scroll');
+      scroller.scrollTop = 0;
+      scroller.dispatchEvent(new Event('scroll'));
+      const row = await wait(
+        () => document.querySelector('.graph-row [data-branch="long-history"]'),
+        'ritorno alla punta da integrare',
+      );
+      const tip = (await api.getGraphIndex(second)).commits.find((c) =>
+        c.branches.includes('long-history'),
+      ).hash;
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 440, clientY: 270 }),
+      );
+      const click = async (text) =>
+        (
+          await wait(
+            () =>
+              [...document.querySelectorAll('.tree-dialog button, .point-menu button')].find(
+                (el) => !el.disabled && el.textContent.trim() === text,
+              ),
+            text,
+          )
+        ).click();
+      await click('Confronta con main…');
+      await wait(() => document.querySelector('.merge-form details'), 'anteprima di confronto');
+      check(
+        'Confronto senza checkout e senza merge',
+        document.querySelector('.merge-form').textContent.includes('130 commit in ingresso') &&
+          (await api.getLocalStatus(second)).head !== tip,
+      );
+      await click('Prepara merge…');
+      await click('Conferma merge');
+      await wait(
+        () => document.querySelector('.merge-form h2')?.textContent.includes('Merge completato'),
+        'esito del merge',
+      );
+      await click('Chiudi');
+      const result = await api.getGraphIndex(second);
+      check(
+        'Fast-forward locale con origine preservata e senza push',
+        result.head === tip &&
+          result.commits[0].branches.includes('long-history') &&
+          !result.commits[0].remoteBranches.includes('origin/main'),
+      );
+    }
     check('Nessun errore JS', errors.length === 0);
   }
   run()

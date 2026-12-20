@@ -22,6 +22,7 @@ export function Icon({
     | 'commit'
     | 'remote'
     | 'local'
+    | 'layers'
     | 'server'
     | 'pulse'
     | 'pin'
@@ -40,6 +41,7 @@ export function Icon({
     ),
     pulse: <path d="M2 12h5l4-9 4 18 3-9h4" />,
     local: <path d="M4 5h16v12H4zM2 20h20" />,
+    layers: <path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5" />,
     pin: <path d="M7 3h10M9 3v7l-4 4v1h14v-1l-4-4V3m-3 12v7" />,
     push: <path d="M12 16V3m0 0-5 5m5-5 5 5M4 15v6h16v-6" />,
     pull: <path d="M12 3v13m0 0-5-5m5 5 5-5M4 15v6h16v-6" />,

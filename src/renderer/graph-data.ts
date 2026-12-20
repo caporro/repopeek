@@ -5,7 +5,7 @@ import type { GraphLookup } from '../shared/graph-view';
 const emptyIndex: GraphIndex = { commits: [], upstreams: {}, pushTargets: {} };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function useGraphIndex(status: RepositoryOverview, refreshedAt: string) {
+export function useGraphIndex(status: RepositoryOverview, refreshedAt: string, allWorktrees: boolean) {
   const [index, setIndex] = useState(emptyIndex);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -22,7 +22,7 @@ export function useGraphIndex(status: RepositoryOverview, refreshedAt: string) {
     setLoading(true);
     setError('');
     window.repopeek
-      .getGraphIndex(path)
+      .getGraphIndex(path, allWorktrees)
       .then((next) => {
         if (valid) setIndex(next);
       })
@@ -37,7 +37,7 @@ export function useGraphIndex(status: RepositoryOverview, refreshedAt: string) {
     return () => {
       valid = false;
     };
-  }, [available, path, refreshedAt, revision]);
+  }, [available, path, refreshedAt, revision, allWorktrees]);
   return { index, loading, error, reload: () => retry((value) => value + 1) };
 }
 

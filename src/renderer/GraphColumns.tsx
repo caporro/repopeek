@@ -99,7 +99,7 @@ function Divider({
 type Props = ReturnType<typeof useGraphLayout> & { columns: number; pinned?: string; onJump: () => void };
 export function graphDimensions(layout: Layout, columns: number, width: number) {
   const refs = layout.refs ?? (width < 540 ? 125 : 155);
-  // More visible refs can require extra lanes. Compress automatic spacing
+  // Parallel histories can require extra lanes. Compress automatic spacing
   // before making the commit column scroll out of view.
   const autoGraph = Math.max(84, Math.min(columns * 22 + 14, width - refs - 250));
   const graph = Math.max(layout.graph ?? autoGraph, columns * 14 + 12);

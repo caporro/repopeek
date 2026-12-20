@@ -1,14 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { CommitSummary, RepositoryOverview } from '../shared/types';
-import { buildBranchGraph, type BranchRow } from '../shared/branch-graph';
+import { commitPoint, type Popup } from './Worktrees';
+import type { CommitSummary, RepositoryOverview, Worktree } from '../shared/types';
+import { buildBranchGraph, expandBadges, type BranchRow } from '../shared/branch-graph';
 import { graphOffsets, graphRowHeight, rowAt, rowHeight } from '../shared/graph-layout';
 import type { GraphLookup } from '../shared/graph-view';
 import { ancestors, branchSync, filterGraph, graphLookup, noFilters, resolvePin } from '../shared/graph-view';
 import { summarizeChanges } from '../shared/change-summary';
+import { availableTrees, treeWips } from '../shared/worktree-tabs';
+import type { Summary } from '../shared/project-counts';
 import { GraphExplorer } from './GraphExplorer';
 import { GraphColumns, graphDimensions, useGraphLayout } from './GraphColumns';
-import { GraphNode, laneColor, RowRefs } from './GraphRow';
+import { BranchPin, GraphNode, laneColor, RowRefs } from './GraphRow';
 import { useCommitDetails, useGraphIndex } from './graph-data';
 import { FileCounters, Icon } from './ui';
 import { RuntimeBadge, VersionBar, useVersions } from './Releases';
@@ -44,6 +47,9 @@ const pageSize = 20;
 
 export function CommitGraph({
   status,
+  all,
+  project,
+  onWip,
   openServer,
   refreshedAt,
   visible,
@@ -54,8 +60,13 @@ export function CommitGraph({
   onSelect,
   onLocal,
   onSwitchBranch,
+  trees,
+  onPopup,
 }: {
   status: RepositoryOverview;
+  all: boolean;
+  project?: Summary | null;
+  onWip: (path: string) => void;
   openServer: (host: Host) => void;
   refreshedAt: string;
   visible: boolean;
@@ -66,9 +77,15 @@ export function CommitGraph({
   onSelect: (commit: CommitSummary) => void;
   onLocal: () => void;
   onSwitchBranch: (name: string) => void;
+  trees: Worktree[];
+  onPopup: (popup: Popup) => void;
 }) {
   const path = status.repository.path;
-  const { index, loading, error, reload } = useGraphIndex(status, refreshedAt);
+  const { index, loading, error, reload } = useGraphIndex(status, refreshedAt, all);
+  const occupied = useMemo(
+    () => new Map(trees.flatMap((t) => (t.branch && t.path !== path ? [[t.branch, t.path] as const] : []))),
+    [trees, path],
+  );
   const lookup = useMemo(() => graphLookup(index), [index]);
   const versions = useVersions(index.githubRepo);
   const { layout, update } = useGraphLayout(path);
@@ -89,21 +106,40 @@ export function CommitGraph({
     switchingDisabled || !available || loading || status.changes.some((c) => c.kind === 'conflict');
   const sync = useMemo(() => branchSync(index, lookup, branch), [index, lookup, branch]);
   const pinned = resolvePin(lookup.tips, layout.pin, lookup.defaultBranch, branch);
-  const view = useMemo(() => filterGraph(index, lookup, branch, filters), [index, lookup, branch, filters]);
+  const detachedHeads = useMemo(
+    () => (all ? availableTrees(trees).flatMap((t) => (!t.branch && t.head ? [t.head] : [])) : []),
+    [all, trees],
+  );
+  const view = useMemo(
+    () => filterGraph(index, lookup, branch, filters, detachedHeads),
+    [index, lookup, branch, filters, detachedHeads],
+  );
   const effectivePin = pinned && view.visible(pinned) ? pinned : undefined;
+  const pinBranch = (ref?: string) => {
+    cancelCenter();
+    setHighlight(undefined);
+    update({ pin: ref ?? null });
+  };
   const pinnedHash = effectivePin ? lookup.tips.get(effectivePin) : undefined;
   const commits = view.commits;
   const pending = status.state === 'dirty' && view.showCurrent;
-  const offset = pending ? 1 : 0;
+  const wips = useMemo(() => {
+    if (!all) return undefined;
+    return treeWips(trees, project?.trees, { path, files: status.changedFiles, head: status.head }).filter(
+      (t) => (t.branch ? view.visible('refs/heads/' + t.branch) : !filters.solo.length),
+    );
+  }, [all, trees, project, path, status.changedFiles, status.head, view, filters.solo]);
+  const offset = wips?.length ?? (pending ? 1 : 0);
   const graph = useMemo(
     () =>
       buildBranchGraph(commits, {
         current: branch,
         pin: effectivePin,
         pending,
+        worktrees: wips,
         head,
       }),
-    [commits, branch, effectivePin, pending, head],
+    [commits, branch, effectivePin, pending, head, wips],
   );
   const selectedRow = selected && graph.rowForHash(selected.hash);
   useLayoutEffect(() => onSelectedRow(selectedRow), [selectedRow, onSelectedRow]);
@@ -218,7 +254,7 @@ export function CommitGraph({
     setJumpTo(undefined);
     details.cancel();
     scroll.current!.scrollTop = 0;
-    const filtered = filterGraph(index, lookup, branch, next);
+    const filtered = filterGraph(index, lookup, branch, next, detachedHeads);
     if (selected ? !filtered.commits.some((c) => c.hash === selected.hash) : !filtered.showCurrent) {
       if (filtered.showCurrent && status.state === 'dirty') onLocal();
       else if (filtered.commits.length) void details.choose(lookup.byHash.get(filtered.commits[0].hash)!);
@@ -228,7 +264,11 @@ export function CommitGraph({
   return (
     <section className="history-graph" aria-label="Grafo dei commit">
       <header className="repository-heading">
-        <strong title={status.repository.path}>{status.repository.name || path.split('/').pop()}</strong>
+        <strong title={path}>
+          {all
+            ? 'Attivo · ' + (trees.find((t) => t.path === path)?.branch || path.split('/').pop())
+            : status.repository.name || path.split('/').pop()}
+        </strong>
         {!loading && !error && head && lookup.branches.includes(branch) && <SyncStatus sync={sync} />}
         <label className="branch-picker">
           <Icon name="branch" size={13} />
@@ -247,6 +287,7 @@ export function CommitGraph({
             {lookup.branches.map((b) => (
               <option key={b} value={b}>
                 {b}
+                {occupied.has(b) ? ' · in uso' : ''}
               </option>
             ))}
           </select>
@@ -272,7 +313,7 @@ export function CommitGraph({
         solo={filters.solo}
         onJump={jump}
         onFilter={filter}
-        onPin={(ref) => update({ pin: ref ?? null })}
+        onPin={pinBranch}
       />
       {failure && (
         <div className="graph-error">
@@ -300,19 +341,57 @@ export function CommitGraph({
           />
           {start > 0 && <div aria-hidden="true" style={{ height: offsets[start + offset] }} />}
           {graph.rows.slice(start ? start + offset : 0, end + offset).map((row, i) => {
-            const wip = row.hash === 'wip';
             const position = start ? start + i : i - offset;
+            const wip = position < 0;
+            const tree = wip ? wips?.[i] : undefined;
+            const wipBranch = tree ? tree.branch : branch;
             const commit = wip ? undefined : commits[position];
-            const isSelected = wip ? !selectedHash : selectedHash === row.hash;
+            const isSelected = wip
+              ? !selectedHash && (!tree || tree.path === path)
+              : selectedHash === row.hash;
             const badges = row.badges ?? [];
             const merge = !!commit && commit.parents.length > 1;
             const isHead = head === row.hash;
             const dim = related && !related.has(row.hash);
-            const counts = wip ? summarizeChanges(status.changes) : details.cache.get(row.hash)?.files;
+            const counts = wip
+              ? tree
+                ? undefined
+                : summarizeChanges(status.changes)
+              : details.cache.get(row.hash)?.files;
             return (
               <div
                 key={row.hash}
                 data-hash={row.hash}
+                data-worktree={tree?.path}
+                onContextMenu={(event) => {
+                  if (!commit) return;
+                  event.preventDefault();
+                  cancelCenter();
+                  const key = (event.target as Element).closest<HTMLElement>('[data-ref-key]')?.dataset
+                    .refKey;
+                  const ref = expandBadges(badges).find((b) => b.kind + ':' + b.name === key);
+                  const branchRef =
+                    ref?.kind === 'branch'
+                      ? 'refs/heads/' + ref.name
+                      : ref?.kind === 'remote'
+                        ? 'refs/remotes/' + ref.name
+                        : undefined;
+                  onPopup({
+                    type: 'menu',
+                    pin: branchRef
+                      ? {
+                          active: !!ref?.pinned,
+                          toggle: () => pinBranch(ref?.pinned ? undefined : branchRef),
+                        }
+                      : undefined,
+                    branches: lookup.branches,
+                    x: event.clientX,
+                    y: event.clientY,
+                    point: ref
+                      ? { kind: ref.kind, name: ref.name, hash: commit.hash }
+                      : commitPoint(commit.hash),
+                  });
+                }}
                 data-column={row.column}
                 className={[
                   'graph-row',
@@ -336,7 +415,9 @@ export function CommitGraph({
                 title={
                   commit
                     ? [commit.hash, commit.subject, commit.author].join('\n')
-                    : 'Modifiche locali: Working e Staged'
+                    : tree
+                      ? [tree.label, tree.path, 'Apri le modifiche locali in questo worktree'].join('\n')
+                      : 'Modifiche locali: Working e Staged'
                 }
                 onClick={(event) => {
                   setJumpTo(undefined);
@@ -351,7 +432,8 @@ export function CommitGraph({
                     }
                   } else {
                     details.cancel();
-                    onLocal();
+                    if (tree) onWip(tree.path);
+                    else onLocal();
                   }
                 }}
               >
@@ -362,12 +444,16 @@ export function CommitGraph({
                   aria-label={
                     commit
                       ? (merge ? 'Merge ' : 'Commit ') + commit.subject + ' ' + row.hash.slice(0, 7)
-                      : 'Commit da fare'
+                      : tree
+                        ? 'Modifiche locali di ' + tree.label + ' · ' + tree.files + ' file'
+                        : 'Commit da fare'
                   }
                 />
                 {commit ? (
                   <RowRefs
                     badges={badges}
+                    onPin={pinBranch}
+                    occupied={occupied}
                     head={isHead}
                     onSwitch={
                       switchDisabled
@@ -384,8 +470,16 @@ export function CommitGraph({
                 ) : (
                   <span className="graph-refs">
                     <span className="ref-badge branch">
+                      {wipBranch && lookup.branches.includes(wipBranch) && (
+                        <BranchPin
+                          name={wipBranch}
+                          reference={'refs/heads/' + wipBranch}
+                          active={pinned === 'refs/heads/' + wipBranch}
+                          onPin={pinBranch}
+                        />
+                      )}
                       <Icon name="branch" size={12} />
-                      <span>{branch}</span>
+                      <span>{tree?.label ?? branch}</span>
                     </span>
                   </span>
                 )}
@@ -406,7 +500,8 @@ export function CommitGraph({
                       commit.subject || '(senza messaggio)'
                     ) : (
                       <>
-                        <span className="pending-badge">WIP</span> Modifiche locali
+                        <span className="pending-badge">WIP</span>{' '}
+                        {tree ? tree.files + ' file da committare' : 'Modifiche locali'}
                       </>
                     )}
                   </span>
@@ -445,6 +540,12 @@ export function CommitGraph({
       <footer className="graph-footer">
         <span>
           {count} di {commits.length} commit
+          {all &&
+            (project === undefined
+              ? ' · Lettura worktree…'
+              : !project || project.incomplete
+                ? ' · Dati worktree incompleti'
+                : ' · ' + offset + ' WIP')}
           {commits.length !== index.commits.length ? ' · filtro attivo' : ''}
         </span>
         <span>

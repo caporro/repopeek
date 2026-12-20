@@ -11,6 +11,10 @@ import type {
   Settings,
 } from '../shared/types';
 import { version } from '../../package.json';
+import { WorktreeActions, type Popup } from './Worktrees';
+import { availableTrees, worktreeSelection } from '../shared/worktree-tabs';
+import { useProjectCounts } from './ProjectCounts';
+import { WorktreeTabs } from './WorktreeTabs';
 import { RepositorySidebar } from './RepositorySidebar';
 import { ServerDialog } from './ServerDialog';
 import { HostIndicators } from './HostIndicators';
@@ -44,6 +48,15 @@ const emptyDraft: CommitDraft = { summary: '', body: '' };
 
 export function App() {
   const [state, setState] = useState<AppState>();
+  // Keep the open worktree separate from saved cards. Only this extra overview
+  // is appended to the configured repositories when refreshing.
+  const [tabs] = useState(() => worktreeSelection(() => window.localStorage));
+  const [allRoot, setAllRoot] = useState<string>();
+  const [openingTree, setOpeningTree] = useState(false);
+  const firstLoad = useRef(true);
+  const navigation = useRef(0);
+  const linked = useRef<{ root: string; path: string } | undefined>(undefined);
+  const [popup, setPopup] = useState<{ root: string; path: string; action: Popup }>();
   const [activeRepository, setActiveRepository] = useState<string>();
   const [sources, setSources] = useState<Record<string, CommitSummary | undefined>>({});
   const [selectedRow, setSelectedRow] = useState<BranchRow>();
@@ -69,13 +82,39 @@ export function App() {
   const pendingMovesRef = useRef<PendingMove[]>([]);
   const dirtyRepositories = useRef(new Set<string>());
   const knownRepositories = useRef(new Set<string>());
-  knownRepositories.current = new Set(state?.settings.repositories.map((repository) => repository.path));
+  knownRepositories.current = new Set(state?.statuses.map((status) => status.repository.path));
   const statsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const returnFocus = useRef<HTMLElement | null>(null);
   const requestedPath = activeRepository ?? state?.settings.preferences.selectedRepository;
   const current =
     state?.statuses.find((status) => status.repository.path === requestedPath) ?? state?.statuses[0];
   const currentPath = current?.repository.path;
+  const [merging, setMerging] = useState<{ path: string; expected: string; head: string }>();
+  const currentHead = current?.head;
+  useEffect(() => {
+    let live = true;
+    setMerging(undefined);
+    if (currentPath && currentHead)
+      void window.repopeek
+        .mergeHead(currentPath)
+        .then((expected) => {
+          if (live && expected) {
+            setMerging({ path: currentPath, head: currentHead, expected });
+            setSources((prev) => (prev[currentPath] ? { ...prev, [currentPath]: undefined } : prev));
+          }
+        })
+        .catch((e) => {
+          if (live) setError(errorMessage(e));
+        });
+    return () => {
+      live = false;
+    };
+  }, [currentPath, currentHead, state?.refreshedAt]);
+  const rootStatuses = state?.statuses.slice(0, state.settings.repositories.length) ?? [];
+  const currentRoot =
+    linked.current?.path === currentPath && linked.current ? linked.current.root : currentPath;
+  const trees = currentRoot ? (state?.worktrees[currentRoot] ?? []) : [];
+  const all = !!currentRoot && allRoot === currentRoot && availableTrees(trees).length > 1;
   const reconcileGraph = useCallback(
     (byHash: GraphLookup['byHash']) => {
       if (!currentPath) return;
@@ -91,10 +130,12 @@ export function App() {
     },
     [currentPath],
   );
+  const activeMerge =
+    merging && merging.path === currentPath && merging.head === currentHead ? merging : undefined;
   const source =
     current && current.state !== 'unavailable'
       ? (sources[current.repository.path] ??
-        (current.state === 'clean'
+        (current.state === 'clean' && !activeMerge
           ? current.commits.find((commit) => commit.hash === current.head)
           : undefined))
       : undefined;
@@ -118,16 +159,41 @@ export function App() {
         const revision = settingsRevision.current;
         const localRevision = moveRevision.current;
         const next = await window.repopeek.refresh();
+        const initialRoot = firstLoad.current
+          ? (next.settings.preferences.selectedRepository ?? next.settings.repositories[0]?.path)
+          : undefined;
+        if (initialRoot) {
+          const path = tabs.restore(initialRoot, next.worktrees[initialRoot]);
+          if (path !== initialRoot) linked.current = { root: initialRoot, path };
+        }
+        const child = linked.current;
+        if (child && !next.statuses.some((s) => s.repository.path === child.path)) {
+          try {
+            next.statuses.push(await window.repopeek.openWorktree(child.root, child.path));
+          } catch (e) {
+            if (linked.current === child) {
+              linked.current = undefined;
+              if (next.worktrees[child.root]?.length) tabs.save(child.root, child.root);
+              setPopup(undefined);
+              setActiveRepository(child.root);
+              if (next.worktrees[child.root]) setError(errorMessage(e));
+            }
+          }
+        }
         if (revision !== settingsRevision.current || localRevision !== moveRevision.current) {
           refreshAgain.current = true;
           continue;
         }
+        firstLoad.current = false;
+        if (initialRoot && tabs.isAll(initialRoot)) setAllRoot(initialRoot);
         setState(next);
         dirtyRepositories.current.clear();
-        setActiveRepository((old) =>
-          next.statuses.some((status) => status.repository.path === old)
-            ? old
-            : (next.settings.preferences.selectedRepository ?? next.statuses[0]?.repository.path),
+        setActiveRepository(
+          (old) =>
+            linked.current?.path ??
+            (next.statuses.some((status) => status.repository.path === old)
+              ? old
+              : (next.settings.preferences.selectedRepository ?? next.statuses[0]?.repository.path)),
         );
         setSources((previous) =>
           Object.fromEntries(
@@ -147,7 +213,7 @@ export function App() {
       refreshBusy.current = false;
       setRefreshing(false);
     }
-  }, []);
+  }, [tabs]);
   // Never await network or Keychain work inside the Git refresh/mutation queue.
   const refreshAll = useCallback(
     (reason: 'startup' | 'manual' | 'focus') => {
@@ -310,17 +376,71 @@ export function App() {
     settingsRevision.current++;
     setState((old) => (old ? { ...old, settings } : old));
   };
-  const selectRepository = (path: string) => {
-    if (path === currentPath) return;
-    setActiveRepository(path);
-    setDetail(undefined);
-    setStashPath(undefined);
+  const openTree = async (
+    root: string,
+    path: string,
+    mode: 'single' | 'all' | 'wip' | 'restore' = 'single',
+    action?: Popup,
+  ) => {
+    if (mutationBusy.current || pendingMovesRef.current.length) return;
+    setPopup(undefined);
+    const revision = ++navigation.current;
+    const same = path === currentPath && root === currentRoot;
+    const aggregate = mode === 'restore' ? tabs.isAll(root) : mode !== 'single';
+    const selectView = () => {
+      if (mode !== 'restore') tabs.setAll(root, aggregate);
+      setAllRoot(aggregate ? root : undefined);
+      if (mode === 'wip') setSources((old) => ({ ...old, [path]: undefined }));
+      setDetail(undefined);
+    };
+    setOpeningTree(false);
+    if (same) {
+      selectView();
+      return;
+    }
     setError('');
-    void window.repopeek
-      .savePreferences({ selectedRepository: path })
-      .then(updateSettings)
-      .catch((error) => setError(errorMessage(error)));
+    let child: RepositoryOverview | undefined;
+    if (path !== root) {
+      setOpeningTree(true);
+      try {
+        child = await window.repopeek.openWorktree(root, path);
+        if (revision !== navigation.current) return;
+        if (child.state === 'unavailable') throw new Error('Worktree non disponibile.');
+      } catch (e) {
+        if (revision !== navigation.current) return;
+        setError(errorMessage(e));
+        if (mode === 'wip') {
+          void refresh();
+          return;
+        }
+        path = root;
+        child = undefined;
+        void refresh();
+      } finally {
+        if (revision === navigation.current) setOpeningTree(false);
+      }
+    }
+    settingsRevision.current++;
+    linked.current = child ? { root, path } : undefined;
+    tabs.save(root, path);
+    setState((old) => {
+      if (!old) return old;
+      const statuses = old.statuses.slice(0, old.settings.repositories.length);
+      if (child && !statuses.some((s) => s.repository.path === path)) statuses.push(child);
+      return { ...old, statuses };
+    });
+    setActiveRepository(path);
+    if (action) setPopup({ root, path, action });
+    selectView();
+    setStashPath(undefined);
+    if (root !== currentRoot)
+      void window.repopeek
+        .savePreferences({ selectedRepository: root })
+        .then(updateSettings)
+        .catch((e) => setError(errorMessage(e)));
   };
+  const selectRepository = (root: string) =>
+    void openTree(root, tabs.restore(root, state?.worktrees[root]), 'restore');
   const selectSource = (commit?: CommitSummary) => {
     if (!currentPath) return;
     setSources((old) => ({ ...old, [currentPath]: commit }));
@@ -412,7 +532,8 @@ export function App() {
           pull: 'Pull completato.',
           stash: 'Stash salvato.',
           restore: 'Stash ripristinato.',
-          switch: 'Branch cambiato.',
+          switch: 'Checkout completato.',
+          worktree: 'Worktree creato.',
         };
         setGitMessage({ path, text: messages[kind] });
       }
@@ -441,9 +562,12 @@ export function App() {
           ? {
               ...old,
               settings,
-              statuses: settings.repositories.flatMap((repo) =>
-                old.statuses.filter((status) => status.repository.path === repo.path),
-              ),
+              statuses: [
+                ...settings.repositories.flatMap((repo) =>
+                  old.statuses.filter((status) => status.repository.path === repo.path),
+                ),
+                ...old.statuses.slice(old.settings.repositories.length),
+              ],
             }
           : old,
       );
@@ -462,7 +586,35 @@ export function App() {
       });
     }
   };
-  const dirtyCount = state?.statuses.filter((status) => status.state === 'dirty').length ?? 0;
+  const busy = openingTree || mutating || refreshing || pendingMoves.length > 0;
+  const showPopup = (action?: Popup, root = currentRoot) =>
+    setPopup(action && root && currentPath ? { root, path: currentPath, action } : undefined);
+  const switchBranch = (branch: string) => {
+    if (!currentPath || busy) return;
+    const tree = trees.find((t) => t.path !== currentPath && t.branch === branch);
+    if (tree) {
+      showPopup({ type: 'occupied', tree });
+      return;
+    }
+    showPopup();
+    void runGitOperation(currentPath, 'switch', () => window.repopeek.switchBranch(currentPath, branch));
+  };
+  const preparePush = async () => {
+    if (!currentPath || busy) return;
+    const revision = navigation.current;
+    try {
+      const plan = await window.repopeek.pushPlan(currentPath);
+      if (navigation.current !== revision) return;
+      if (plan.source !== plan.target) showPopup({ type: 'push', plan });
+      else void runGitOperation(currentPath, 'push', () => window.repopeek.push(currentPath, plan));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  const counts = useProjectCounts(state);
+  const dirtyCount = rootStatuses.filter(
+    (s) => counts[s.repository.path]?.files || s.state === 'dirty',
+  ).length;
   return (
     <div className="app-shell">
       <header
@@ -537,7 +689,16 @@ export function App() {
       ) : (
         <main className="workspace" aria-label="Repository selezionato">
           <RepositorySidebar
-            statuses={state.statuses}
+            statuses={rootStatuses}
+            counts={counts}
+            worktrees={state.worktrees}
+            selectedRoot={currentRoot}
+            onOpen={(root, path) => void openTree(root, path)}
+            onManage={(root, action) => {
+              if (action.type === 'outgoing' && root !== currentRoot)
+                void openTree(root, tabs.restore(root, state.worktrees[root]), 'restore', action);
+              else showPopup(action, root);
+            }}
             selected={currentPath}
             mutating={mutating || pendingMoves.length > 0}
             onSelect={selectRepository}
@@ -549,8 +710,14 @@ export function App() {
             <>
               <div className="repository-center">
                 <GitToolbar
+                  onAbort={
+                    activeMerge
+                      ? () =>
+                          showPopup({ type: 'abort', head: activeMerge.head, expected: activeMerge.expected })
+                      : undefined
+                  }
                   status={current}
-                  busy={mutating || refreshing || pendingMoves.length > 0}
+                  busy={busy}
                   operation={
                     gitOperation && gitOperation.path === currentPath ? gitOperation.kind : undefined
                   }
@@ -560,11 +727,7 @@ export function App() {
                       window.repopeek.fetch(current.repository.path),
                     )
                   }
-                  onPush={() =>
-                    void runGitOperation(current.repository.path, 'push', () =>
-                      window.repopeek.push(current.repository.path),
-                    )
-                  }
+                  onPush={() => void preparePush()}
                   onPull={() =>
                     void runGitOperation(current.repository.path, 'pull', () =>
                       window.repopeek.pull(current.repository.path),
@@ -575,24 +738,40 @@ export function App() {
                     setStashPath(current.repository.path);
                   }}
                 />
-                <div className="graph-container" hidden={!!visibleDetail}>
+                <WorktreeTabs
+                  all={all}
+                  pending={counts[currentRoot!]?.trees}
+                  trees={trees}
+                  selected={current.repository.path}
+                  disabled={mutating || pendingMoves.length > 0}
+                  onSelect={(path) =>
+                    void openTree(
+                      currentRoot!,
+                      path ?? current.repository.path,
+                      path === null ? 'all' : 'single',
+                    )
+                  }
+                  onManage={(tree) => showPopup({ type: 'tree', tree })}
+                />
+                <div id="worktree-panel" className="graph-container" hidden={!!visibleDetail}>
                   <CommitGraph
-                    key={current.repository.path}
+                    key={JSON.stringify([current.repository.path, all])}
+                    all={all}
+                    project={counts[currentRoot!]}
+                    onWip={(path) => void openTree(currentRoot!, path, 'wip')}
                     openServer={setServer}
                     status={current}
                     refreshedAt={state.refreshedAt}
                     visible={!visibleDetail}
-                    switchingDisabled={mutating || refreshing || pendingMoves.length > 0}
+                    switchingDisabled={busy}
                     selected={source}
                     onSelectedRow={setSelectedRow}
                     onIndex={reconcileGraph}
                     onSelect={selectSource}
                     onLocal={() => selectSource()}
-                    onSwitchBranch={(branch) =>
-                      void runGitOperation(current.repository.path, 'switch', () =>
-                        window.repopeek.switchBranch(current.repository.path, branch),
-                      )
-                    }
+                    onSwitchBranch={switchBranch}
+                    trees={trees}
+                    onPopup={showPopup}
                   />
                 </div>
                 {visibleDetail && (
@@ -647,12 +826,13 @@ export function App() {
                 )}
               </div>
               <RepositoryDetail
+                merging={!!activeMerge}
                 key={current.repository.path}
                 status={current}
                 commit={source}
                 graphRow={selectedRow}
                 selected={selected?.key}
-                mutating={mutating}
+                mutating={mutating || openingTree}
                 moving={pendingMoves.length > 0}
                 pendingMove={(path, kind) =>
                   pendingMoves.some(
@@ -673,7 +853,7 @@ export function App() {
       )}
       <footer className="statusbar">
         <span>
-          {state?.statuses.length ?? 0} repository <span className="status-divider">/</span>
+          {rootStatuses.length} repository <span className="status-divider">/</span>
           {dirtyCount} con modifiche
         </span>
         <span>
@@ -684,6 +864,46 @@ export function App() {
               : ''}
         </span>
       </footer>
+      {popup && popup.path === currentPath && state && (
+        <WorktreeActions
+          mutate={mutate}
+          key={popup.action.type === 'outgoing' ? state.refreshedAt : popup.action.type}
+          popup={popup.action}
+          root={popup.root}
+          path={currentPath}
+          currentBranch={current?.branch ?? ''}
+          trees={state.worktrees[popup.root] ?? []}
+          disabled={busy}
+          show={(action) => showPopup(action, popup.root)}
+          open={(path) => void openTree(popup.root, path)}
+          switchBranch={switchBranch}
+          fail={(e) => {
+            showPopup();
+            setError(errorMessage(e));
+          }}
+          manage={(request) => {
+            showPopup();
+            void mutate(() => window.repopeek.manageWorktree(popup.root, request), true);
+          }}
+          checkout={async (request) => {
+            showPopup();
+            const revision = navigation.current;
+            let created: string | null = null;
+            const ok = await runGitOperation(
+              currentPath,
+              request.directory ? 'worktree' : 'switch',
+              async () => {
+                created = await window.repopeek.checkout(currentPath, request);
+              },
+            );
+            if (ok && created && revision === navigation.current) void openTree(popup.root, created);
+          }}
+          push={(plan) => {
+            showPopup();
+            void runGitOperation(currentPath, 'push', () => window.repopeek.push(currentPath, plan));
+          }}
+        />
+      )}
       {server && (
         <ServerDialog initial={server === 'auto' ? undefined : server} onClose={() => setServer(undefined)} />
       )}

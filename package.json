@@ -1,7 +1,7 @@
 {
   "name": "repopeek",
   "productName": "RepoPeek",
-  "version": "0.3.1",
+  "version": "0.4.5",
   "private": true,
   "description": "Controllo repository Git, staging e commit. Locale, macOS.",
   "type": "module",

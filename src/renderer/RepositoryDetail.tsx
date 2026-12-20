@@ -12,6 +12,7 @@ export interface CommitDraft {
 }
 export function RepositoryDetail({
   status,
+  merging,
   commit,
   graphRow,
   selected,
@@ -26,6 +27,7 @@ export function RepositoryDetail({
   onCommit,
 }: {
   status: RepositoryOverview;
+  merging: boolean;
   commit?: CommitSummary;
   graphRow?: BranchRow;
   selected?: string;
@@ -41,6 +43,7 @@ export function RepositoryDetail({
 }) {
   const changes = commit?.changes ?? status.changes;
   const staged = status.changes.filter((change) => change.section === 'staged').length;
+  const committable = staged > 0 || (merging && status.state === 'clean');
   const conflicts = status.changes.some((change) => change.kind === 'conflict');
   const length = draft.summary.trim().length + (draft.body.trim() ? draft.body.trim().length + 2 : 0);
   return (
@@ -150,13 +153,13 @@ export function RepositoryDetail({
           aria-label="Nuovo commit"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!mutating && !moving && staged && draft.summary.trim() && length <= 10_000 && !conflicts)
+            if (!mutating && !moving && committable && draft.summary.trim() && length <= 10_000 && !conflicts)
               onCommit();
           }}
         >
           <div className="commit-editor-heading">
             <Icon name="commit" size={16} />
-            <strong>Commit</strong>
+            <strong>{merging ? 'Commit di merge' : 'Commit'}</strong>
             <span>{staged} file in staging</span>
           </div>
           <div className="commit-summary-field">
@@ -185,14 +188,18 @@ export function RepositoryDetail({
           {length > 10_000 && <p className="commit-hint">Il messaggio supera 10.000 caratteri.</p>}
           <button
             className="primary-button commit-submit"
-            disabled={mutating || moving || !staged || !draft.summary.trim() || length > 10_000 || conflicts}
+            disabled={
+              mutating || moving || !committable || !draft.summary.trim() || length > 10_000 || conflicts
+            }
           >
             <Icon name="commit" size={15} />
             {mutating || moving
               ? 'Operazione in corso…'
-              : staged
-                ? `Commit di ${staged} file`
-                : 'Aggiungi file allo staging'}
+              : merging && committable
+                ? 'Completa merge'
+                : staged
+                  ? `Commit di ${staged} file`
+                  : 'Aggiungi file allo staging'}
           </button>
         </form>
       ) : (

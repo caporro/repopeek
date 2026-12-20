@@ -3,6 +3,7 @@ use crate::{
     git::*,
     models::*,
     operations::BranchConfig,
+    worktrees,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -512,12 +513,16 @@ pub struct GraphCommit {
     labels: Decorations,
 }
 
-pub fn get_graph_index(repository: &Repository) -> Result<GraphIndex> {
+pub fn get_graph_index(repository: &Repository, all_worktrees: bool) -> Result<GraphIndex> {
     let root = &repository.path;
     if resolve_repository(root)? != *root {
         return Err(Error::new("Repository non disponibile."));
     }
     let mut refs = references(root)?;
+    if all_worktrees {
+        let trees = worktrees::list(root)?;
+        refs.tips.extend(worktrees::detached(&trees).map(String::from));
+    }
     let mut graph = GraphIndex {
         github_repo: None,
         head: refs.head,
@@ -614,9 +619,17 @@ pub fn graph_commit_details(
     check.extend(refs.tips.iter().map(String::as_str));
     check.push("--");
     if refs.tips.is_empty() || !git(root, &check)?.is_empty() {
-        return Err(Error::new(
-            "Commit non raggiungibile. Aggiorna la cronologia.",
-        ));
+        // The aggregate graph can also include history reachable only from
+        // another detached worktree. Only accept heads supplied by Git.
+        let trees = worktrees::list(root)?;
+        check.pop();
+        check.extend(worktrees::detached(&trees));
+        check.push("--");
+        if !git(root, &check)?.is_empty() {
+            return Err(Error::new(
+                "Commit non raggiungibile. Aggiorna la cronologia.",
+            ));
+        }
     }
     summaries(root, &hashes, &refs.by_hash)
 }
@@ -797,8 +810,13 @@ fn commit_diff_inner(repository: &Repository, hash: &str, key: &str) -> Result<D
             "refs/remotes",
         ],
     )?);
-    if reachable.trim().is_empty() {
-        git(root, &["merge-base", "--is-ancestor", hash, "HEAD"])?;
+    if reachable.trim().is_empty() && git(root, &["merge-base", "--is-ancestor", hash, "HEAD"]).is_err() {
+        let trees = worktrees::list(root)?;
+        if !worktrees::detached(&trees)
+            .any(|tip| git(root, &["merge-base", "--is-ancestor", hash, tip]).is_ok())
+        {
+            return Err(Error::new("Commit non raggiungibile. Aggiorna la cronologia."));
+        }
     }
     let data = commit_data(root, hash)?;
     let entry = data

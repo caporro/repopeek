@@ -98,7 +98,57 @@ export type DiffResult =
     }
   | { type: 'conflict'; content: string; message: string }
   | { type: 'message'; reason: 'binary' | 'large' | 'unavailable' | 'submodule'; message: string };
+export interface Worktree {
+  path: string;
+  main: boolean;
+  head: string | null;
+  branch: string | null;
+  locked: string | null;
+  prunable: string | null;
+  available: boolean;
+}
+export type MergeSource = { reference?: string; hash: string };
+export type MergePlan = {
+  source: MergeSource;
+  target: string;
+  targetHash: string;
+  location: string;
+  checkoutFrom: string | null;
+  result: string;
+  conflict: boolean;
+};
+export type MergePreview = {
+  plan: MergePlan;
+  commits: [string, string][];
+  files: string[];
+  conflicts: string[];
+  fastForward: boolean;
+  own: number;
+  blocker: string | null;
+  upstream: string | null;
+  behind: number;
+};
+export type MergeOutcome = { path: string; head: string; conflict: boolean; cleanup: boolean };
+export type MergeStrategy = 'auto' | 'merge' | 'squash';
+export interface PushPlan {
+  path: string;
+  source: string;
+  remote: string;
+  target: string;
+  head: string;
+}
+export interface Checkout {
+  hash: string;
+  reference?: string;
+  newBranch?: string;
+  track: boolean;
+  directory?: string;
+  existing: boolean;
+}
+export type Management =
+  { kind: 'lock' | 'unlock' | 'remove' | 'finder'; tree: Worktree } | { kind: 'prune'; trees: Worktree[] };
 export interface AppState {
+  worktrees: Record<string, Worktree[]>;
   settings: Settings;
   statuses: RepositoryOverview[];
   warning?: string;
@@ -128,7 +178,7 @@ export interface RepoPeekAPI {
   savePreferences(preferences: Partial<Preferences>): Promise<Settings>;
   getDiff(path: string, key: string): Promise<DiffResult>;
   getHistory(path: string, cursor?: HistoryCursor): Promise<HistoryPage>;
-  getGraphIndex(path: string): Promise<GraphIndex>;
+  getGraphIndex(path: string, allWorktrees?: boolean): Promise<GraphIndex>;
   graphCommitDetails(path: string, hashes: string[]): Promise<CommitSummary[]>;
   getCommitDiff(path: string, hash: string, key: string): Promise<DiffResult>;
   stage(path: string, target: ChangeTarget): Promise<RepositoryStatus>;
@@ -137,7 +187,25 @@ export interface RepoPeekAPI {
   unstageAll(path: string): Promise<RepositoryStatus>;
   getLocalStatus(path: string): Promise<RepositoryStatus>;
   commit(path: string, message: string): Promise<void>;
-  push(path: string): Promise<void>;
+  mergeHead(path: string): Promise<string | null>;
+  previewMerge(path: string, source: MergeSource, target: string): Promise<MergePreview>;
+  executeMerge(
+    path: string,
+    plan: MergePlan,
+    strategy: MergeStrategy,
+    allowConflict: boolean,
+  ): Promise<MergeOutcome>;
+  abortMerge(path: string, expected: string, head: string): Promise<void>;
+  cleanupMerge(path: string, plan: MergePlan, head: string, tree?: Worktree): Promise<void>;
+  pushPlan(path: string): Promise<PushPlan>;
+  push(path: string, confirmed?: PushPlan): Promise<void>;
+  inventory(path: string): Promise<import('./project-counts').Inventory>;
+  outgoing(path: string): Promise<import('./project-counts').Outgoing>;
+  openWorktree(root: string, path: string): Promise<RepositoryOverview>;
+  checkout(path: string, request: Checkout): Promise<string | null>;
+  worktreeRemovalBlocker(path: string, tree: Worktree): Promise<string | null>;
+  manageWorktree(path: string, request: Management): Promise<void>;
+  chooseParent(): Promise<string | null>;
   fetch(path: string): Promise<void>;
   pull(path: string): Promise<void>;
   switchBranch(path: string, branch: string): Promise<void>;

@@ -1,6 +1,6 @@
 [package]
 name = "repopeek"
-version = "0.3.1"
+version = "0.4.5"
 description = "Controllo repository Git, staging e commit. Locale, macOS."
 edition = "2021"
 default-run = "repopeek"
@@ -30,6 +30,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 libc = "0.2"

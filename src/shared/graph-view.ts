@@ -69,7 +69,13 @@ export function ancestors(byHash: Map<string, GraphCommitMeta>, roots: Iterable<
   return visited;
 }
 
-export function filterGraph(index: GraphIndex, lookup: GraphLookup, branch: string, filters: GraphFilters) {
+export function filterGraph(
+  index: GraphIndex,
+  lookup: GraphLookup,
+  branch: string,
+  filters: GraphFilters,
+  detachedHeads: string[] = [],
+) {
   const hidden = new Set(filters.hidden.filter((ref) => lookup.tips.has(ref)));
   const solo = new Set(filters.solo.filter((ref) => lookup.tips.has(ref)));
   const visible = (ref: string) => !hidden.has(ref) && (!solo.size || solo.has(ref));
@@ -82,6 +88,7 @@ export function filterGraph(index: GraphIndex, lookup: GraphLookup, branch: stri
     if (visible(ref) && (solo.size || !ref.startsWith('refs/tags/'))) roots.add(hash);
   }
   if (showCurrent && index.head) roots.add(index.head);
+  if (!solo.size) for (const hash of detachedHeads) roots.add(hash);
   const reachable = ancestors(lookup.byHash, roots);
   const commits = index.commits
     .filter(({ hash }) => reachable.has(hash))

@@ -4,6 +4,7 @@ use crate::{
     models::*,
     operations,
     settings::SettingsStore,
+    worktrees,
 };
 use serde::Deserialize;
 use std::{
@@ -14,6 +15,7 @@ use std::{
 pub struct Service {
     store: Mutex<SettingsStore>,
     operations: RwLock<()>,
+    opened: Mutex<std::collections::HashMap<String, String>>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -30,6 +32,7 @@ impl Service {
         Self {
             store: Mutex::new(SettingsStore::load(file)),
             operations: RwLock::new(()),
+            opened: Mutex::default(),
         }
     }
     // Writes exclude Git reads; independent reads do not queue behind other reads.
@@ -52,7 +55,7 @@ impl Service {
             .lock()
             .map_err(|_| Error::new("Configurazione non disponibile."))
     }
-    pub fn repository(&self, path: &str) -> Result<Repository> {
+    fn configured(&self, path: &str) -> Result<Repository> {
         self.store()?
             .get()
             .repositories
@@ -60,16 +63,73 @@ impl Service {
             .find(|r| r.path == path)
             .ok_or_else(|| Error::new("Repository non presente nella lista."))
     }
+    pub fn repository(&self, path: &str) -> Result<Repository> {
+        if let Ok(repo) = self.configured(path) {
+            return Ok(repo);
+        }
+        let root = self
+            .opened
+            .lock()
+            .map_err(|_| Error::new("Worktree non disponibile."))?
+            .get(path)
+            .cloned()
+            .ok_or_else(|| Error::new("Repository non presente nella lista."))?;
+        self.configured(&root)?;
+        worktrees::verify(&root, path)?;
+        Ok(Repository {
+            path: path.into(),
+            name: None,
+        })
+    }
+    pub fn open_worktree(&self, root: &str, path: &str) -> Result<RepositoryOverview> {
+        let repo = self.configured(root)?;
+        worktrees::verify(root, path)?;
+        self.opened
+            .lock()
+            .map_err(|_| Error::new("Worktree non disponibile."))?
+            .insert(path.into(), root.into());
+        let name = repo
+            .name
+            .as_deref()
+            .unwrap_or_else(|| root.rsplit('/').next().unwrap_or(root));
+        Ok(history::get_overview(&Repository {
+            path: path.into(),
+            name: Some(format!("{name} · worktree")),
+        }))
+    }
     pub fn settings(&self) -> Result<Settings> {
         Ok(self.store()?.get())
     }
     pub fn refresh(&self) -> Result<AppState> {
-        let (settings, warning) = {
+        let (settings, mut warning) = {
             let store = self.store()?;
             (store.get(), store.warning.clone())
         };
         let statuses = crate::parallel::map(&settings.repositories, 3, history::get_overview);
+        let lists = crate::parallel::map(&statuses, 3, |s| {
+            let path = &s.status.repository.path;
+            let trees = if s.status.state == "unavailable" {
+                Ok(vec![])
+            } else {
+                worktrees::list(path)
+            };
+            (path.clone(), trees)
+        });
+        let mut worktrees = std::collections::HashMap::new();
+        for (path, trees) in lists {
+            match trees {
+                Ok(list) => {
+                    worktrees.insert(path, list);
+                }
+                Err(e) => {
+                    warning.get_or_insert_with(|| {
+                        format!("Elenco worktree non disponibile per {path}. {e}")
+                    });
+                }
+            }
+        }
         Ok(AppState {
+            worktrees,
             settings,
             statuses,
             warning,
@@ -112,7 +172,7 @@ impl Service {
         })
     }
     pub fn remove(&self, path: &str) -> Result<Settings> {
-        self.repository(path)?;
+        self.configured(path)?;
         let mut store = self.store()?;
         let mut settings = store.get();
         settings.repositories.retain(|r| r.path != path);
@@ -125,7 +185,7 @@ impl Service {
         self.store()?.reorder(paths)
     }
     pub fn rename(&self, path: &str, name: &str) -> Result<Settings> {
-        self.repository(path)?;
+        self.configured(path)?;
         if name.encode_utf16().count() > 120 || name.chars().any(|c| c <= '\u{1f}') {
             return Err(Error::new("Nome non valido (massimo 120 caratteri)."));
         }
@@ -141,7 +201,7 @@ impl Service {
     }
     pub fn preferences(&self, patch: PreferencesPatch) -> Result<Settings> {
         if let Some(path) = &patch.selected_repository {
-            self.repository(path)?;
+            self.configured(path)?;
         }
         let mut store = self.store()?;
         let mut settings = store.get();
@@ -184,8 +244,8 @@ impl Service {
     pub fn fetch(&self, path: &str) -> Result<()> {
         operations::fetch(&self.repository(path)?)
     }
-    pub fn push(&self, path: &str) -> Result<()> {
-        operations::push(&self.repository(path)?)
+    pub fn push(&self, path: &str, confirmed: Option<operations::PushPlan>) -> Result<()> {
+        operations::push(&self.repository(path)?, confirmed)
     }
     pub fn pull(&self, path: &str) -> Result<()> {
         operations::pull(&self.repository(path)?)

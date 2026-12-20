@@ -1,3 +1,4 @@
+import { outgoingGroups, projectCounts, type Inventory, type Outgoing } from '../src/shared/project-counts';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, rename, rm, realpath } from 'node:fs/promises';
@@ -7,7 +8,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { getHistoryPage, native, getLocalStatus, getStatus } from './native';
 import { branchSync, graphLookup } from '../src/shared/graph-view';
-import type { CommitSummary, DiffResult, GraphIndex, StashEntry } from '../src/shared/types';
+import type {
+  MergePreview,
+  MergeOutcome,
+  AppState,
+  PushPlan,
+  RepositoryOverview,
+  CommitSummary,
+  DiffResult,
+  GraphIndex,
+  StashEntry,
+} from '../src/shared/types';
 const exec = promisify(execFile);
 const env = {
   ...process.env,
@@ -367,7 +378,7 @@ test('operations reject unknown repositories, missing remotes/upstreams, detache
   const f = await setup(t);
   for (const method of ['fetch', 'push', 'pull', 'switchBranch', 'stash', 'stashes', 'restoreStash'])
     await assert.rejects(
-      native('service', f.file, method, f.remote, 'value', true),
+      native('service', f.file, method, f.remote, ...(method === 'push' ? [] : ['value', true])),
       /Repository non presente/,
     );
   await assert.rejects(f.call('pull'), /senza upstream/);
@@ -501,4 +512,324 @@ test('stash and branch switching preserve an unfinished merge even without confl
   assert.equal(await git(f.work, 'ls-files', '--stage'), index);
   assert.equal(await git(f.work, 'rev-parse', 'MERGE_HEAD'), mergeHead);
   assert.equal(await readFile(path.join(f.work, 'feature.txt'), 'utf8'), 'feature');
+});
+
+test('push to a differently named upstream requires consent bound to branch, commit and target', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  await git(f.work, 'switch', '-c', 'newsletter', 'origin/main');
+  const before = await git(f.remote, 'rev-parse', 'main');
+  await f.commit(f.work, 'ready');
+  const plan = await f.call<PushPlan>('pushPlan');
+  assert.equal(plan.source, 'newsletter');
+  assert.equal(plan.target, 'main');
+  await assert.rejects(f.call('push'), /Conferma/);
+  await git(f.work, 'config', 'branch.newsletter.merge', 'refs/heads/another');
+  await assert.rejects(f.call('push', plan), /cambiati/);
+  await git(f.work, 'config', 'branch.newsletter.merge', 'refs/heads/main');
+  const after = await f.commit(f.work, 'new change');
+  await assert.rejects(f.call('push', plan), /cambiati/);
+  assert.equal(await git(f.remote, 'rev-parse', 'main'), before);
+  await f.call('push', await f.call('pushPlan'));
+  assert.equal(await git(f.remote, 'rev-parse', 'main'), after);
+});
+test('checkout remote, tag, hash and local branch with explicit tracking and stale ref protection', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  const hash = await git(f.work, 'rev-parse', 'HEAD');
+  const req = { hash, track: false, existing: false };
+  const remote = { ...req, reference: 'refs/remotes/origin/main' };
+  await git(f.work, 'tag', '-a', 'release', '-m', 'test');
+  const next = await f.commit(f.work, 'second');
+  await assert.rejects(f.call('checkout', { ...remote, hash: next }), /cambiato/);
+  await f.call('checkout', remote);
+  assert.equal(await git(f.work, 'branch', '--show-current'), '');
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  await f.call('checkout', { ...remote, newBranch: 'unlinked' });
+  assert.equal(await git(f.work, 'for-each-ref', '--format=%(upstream)', 'refs/heads/unlinked'), '');
+  await f.call('checkout', { ...remote, newBranch: 'linked', track: true });
+  assert.equal(await git(f.work, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main');
+  await f.call('checkout', { ...req, hash: next });
+  await f.call('checkout', { ...req, reference: 'refs/tags/release' });
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  await assert.rejects(f.call('checkout', { ...req, newBranch: '-x' }), /non valido/);
+  await assert.rejects(f.call('checkout', { ...req, hash: 'HEAD~1' }), /non valido/);
+  await writeFile(path.join(f.work, 'file.txt'), 'edited');
+  await assert.rejects(f.call('checkout', { ...req, hash: next }), /overwritten/);
+  assert.equal(await readFile(path.join(f.work, 'file.txt'), 'utf8'), 'edited');
+});
+test('linked worktrees share refs but preserve independent changes, locks and cleanup protections', async (t) => {
+  const f = await setup(t);
+  const hash = await git(f.work, 'rev-parse', 'HEAD');
+  const trees = async () => (await f.call<AppState>('refresh')).worktrees[f.work];
+  const directory = path.join(f.root, 'directory with spaces');
+  await f.call('push');
+  const request = {
+    hash,
+    reference: 'refs/remotes/origin/main',
+    directory,
+    newBranch: 'feature/tree',
+    track: true,
+    existing: false,
+  };
+  assert.equal(await f.call('checkout', request), directory);
+  const [main, tree] = await trees();
+  assert.equal(tree.branch, 'feature/tree');
+  assert.equal(await git(directory, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/main');
+  await assert.rejects(f.call('openWorktree', f.remote), /non disponibile/);
+  await assert.rejects(f.call('checkout', request), /cartella nuova/);
+  await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree: main }), /principale/);
+  await assert.rejects(f.call('switchBranch', 'feature/tree'), /worktree/);
+  await f.call('manageWorktree', { kind: 'lock', tree });
+  const locked = (await trees())[1];
+  assert.equal(locked.locked, '');
+  await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree }), /cambiato/);
+  await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree: locked }), /bloccato/);
+  await f.call('manageWorktree', { kind: 'unlock', tree: locked });
+  for (const name of ['extra', 'secret.ignored']) {
+    await writeFile(path.join(directory, name), 'keep me');
+    if (name === 'extra') {
+      assert.equal((await f.call<RepositoryOverview>('openWorktree', directory)).changedFiles, 1);
+      assert.deepEqual(await f.call('worktreeChanges'), { [f.work]: 0, [directory]: 1 });
+    }
+    await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree }), /bloccata/);
+    assert.equal(await readFile(path.join(directory, name), 'utf8'), 'keep me');
+    await rm(path.join(directory, name));
+  }
+  await f.call('manageWorktree', { kind: 'remove', tree });
+  assert.equal((await trees()).length, 1);
+  assert.equal(await git(f.work, 'rev-parse', 'feature/tree'), hash);
+  await f.call('checkout', {
+    hash,
+    reference: 'refs/heads/feature/tree',
+    existing: true,
+    directory,
+    track: false,
+  });
+  assert.equal(await git(directory, 'branch', '--show-current'), 'feature/tree');
+  await rename(directory, directory + '-moved');
+  const stale = (await trees())[1];
+  assert.ok(stale.prunable);
+  await assert.rejects(f.call('manageWorktree', { kind: 'prune', trees: [tree] }), /cambiato/);
+  await mkdir(directory);
+  await assert.rejects(f.call('manageWorktree', { kind: 'prune', trees: [stale] }), /presente/);
+  await rm(directory, { recursive: true });
+  await f.call('manageWorktree', { kind: 'prune', trees: [stale] });
+  assert.equal((await trees()).length, 1);
+  assert.equal(await git(f.work, 'rev-parse', 'feature/tree'), hash);
+});
+test('detached worktree with a unique commit must be preserved', async (t) => {
+  const f = await setup(t);
+  const hash = await git(f.work, 'rev-parse', 'HEAD');
+  const directory = path.join(f.root, 'detached');
+  await f.call('checkout', { hash, directory, track: false, existing: false });
+  await f.commit(directory, 'private change');
+  const tree = (await f.call<AppState>('refresh')).worktrees[f.work][1];
+  assert.equal(tree.branch, null);
+  await assert.rejects(f.call('manageWorktree', { kind: 'remove', tree }), /non è salvato/);
+  await git(directory, 'branch', 'saved');
+  await f.call('manageWorktree', { kind: 'remove', tree });
+});
+
+test('merge preview is isolated, validates source, dirty destination and reviewed target, then fast-forwards and cleans up', async (t) => {
+  const f = await setup(t);
+  const base = await git(f.work, 'rev-parse', 'HEAD');
+  await git(f.work, 'switch', '-c', 'topic');
+  const hash = await f.commit(f.work, 'topic');
+  await git(f.work, 'switch', 'main');
+  const source = { hash, reference: 'refs/heads/topic' };
+  const preview = () => f.call<MergePreview>('previewMerge', source, 'main');
+  const p = await preview();
+  assert.equal(p.fastForward, true);
+  assert.deepEqual(p.files, ['file.txt']);
+  assert.deepEqual(p.commits, [[hash, 'topic']]);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), base);
+  await writeFile(path.join(f.work, 'extra'), 'pending');
+  await assert.rejects(f.call('executeMerge', p.plan, 'auto'), /Salva/);
+  await rm(path.join(f.work, 'extra'));
+  await git(f.work, 'branch', '-f', 'topic', base);
+  await assert.rejects(f.call('executeMerge', p.plan, 'auto'), /cambiata/);
+  await git(f.work, 'branch', '-f', 'topic', hash);
+  await assert.rejects(f.call('executeMerge', { ...p.plan, targetHash: hash }, 'auto'), /scaduta/);
+  const outcome = await f.call<MergeOutcome>('executeMerge', p.plan, 'auto');
+  assert.equal(outcome.head, hash);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  assert.equal(await git(f.work, 'rev-parse', 'topic'), hash);
+  await f.call('cleanupMerge', p.plan, hash);
+  assert.equal(await git(f.work, 'branch', '--list', 'topic'), '');
+  assert.equal(await git(f.remote, 'branch', '--list'), '');
+});
+
+test('preview locates the target worktree, refuses conflicting squash and lets the user abort a conflicted merge', async (t) => {
+  const f = await setup(t);
+  await git(f.work, 'branch', 'topic');
+  const directory = path.join(f.root, 'target');
+  await git(f.work, 'worktree', 'add', directory, 'topic');
+  const hash = await f.commit(f.work, 'first');
+  const before = await f.commit(directory, 'second');
+  const objectCount = await git(f.work, 'count-objects', '-v');
+  const p = await f.call<MergePreview>('previewMerge', { hash, reference: 'refs/heads/main' }, 'topic');
+  assert.equal(await git(f.work, 'count-objects', '-v'), objectCount);
+  assert.equal(p.plan.location, directory);
+  assert.equal(p.plan.conflict, true);
+  assert.deepEqual(p.conflicts, ['file.txt']);
+  await assert.rejects(f.call('executeMerge', p.plan, 'squash', true), /Conflitti/);
+  await assert.rejects(f.call('executeMerge', p.plan, 'auto', false), /Conflitti/);
+  assert.equal(await git(directory, 'status', '--porcelain'), '');
+  const out = await f.call<MergeOutcome>('executeMerge', p.plan, 'auto', true);
+  assert.equal(out.conflict, true);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  await native('service', f.file, 'add', [directory]);
+  await assert.rejects(native('service', f.file, 'abortMerge', directory, before, before), /cambiato/);
+  await native('service', f.file, 'abortMerge', directory, hash, before);
+  assert.equal(await git(directory, 'status', '--porcelain'), '');
+  assert.equal(await git(directory, 'rev-parse', 'HEAD'), before);
+});
+for (const strategy of ['merge', 'squash', 'auto']) {
+  test('merge strategy ' + strategy + ' switches only after approval and preserves source', async (t) => {
+    const f = await setup(t);
+    await git(f.work, 'switch', '-c', 'topic');
+    const hash = await f.commit(f.work, 'first');
+    const p = await f.call<MergePreview>('previewMerge', { hash, reference: 'refs/heads/topic' }, 'main');
+    assert.equal(p.plan.checkoutFrom, 'topic');
+    assert.equal(await git(f.work, 'branch', '--show-current'), 'topic');
+    const outcome = await f.call<MergeOutcome>('executeMerge', p.plan, strategy);
+    assert.equal(await git(f.work, 'branch', '--show-current'), 'main');
+    assert.equal(
+      (await git(f.work, 'rev-list', '--parents', '-1', 'HEAD')).split(' ').length,
+      strategy === 'merge' ? 3 : 2,
+    );
+    assert.equal(await git(f.work, 'rev-parse', 'topic'), hash);
+    assert.equal(outcome.head === hash, strategy === 'auto');
+    assert.equal(outcome.cleanup, strategy !== 'squash');
+    assert.equal(await git(f.work, 'status', '--porcelain'), '');
+  });
+}
+
+test('outgoing shows unpublished branches without a worktree, shared commits and detached heads only once', async (t) => {
+  const f = await setup(t);
+  await git(f.work, 'push', '-u', 'origin', 'main');
+  await git(f.work, 'switch', '-c', 'old');
+  await git(f.work, 'push', '-u', 'origin', 'old');
+  const shared = await f.commit(f.work, 'Shared → documentazione');
+  await git(f.work, 'switch', '-c', 'topic');
+  const tip = await f.commit(f.work, 'Deploy');
+  await git(f.work, 'switch', 'main');
+  const child = path.join(f.root, 'detached');
+  await git(f.work, 'worktree', 'add', '--detach', child, shared);
+  const detached = await f.commit(child, 'Audio');
+  const all = await native<GraphIndex>('getGraphIndex', { path: f.work }, true);
+  assert.ok(all.commits.some((c) => c.hash === detached));
+  assert.ok(!(await f.graph()).commits.some((c) => c.hash === detached));
+  const [detail] = await f.details(detached);
+  assert.equal(detail.subject, 'Audio');
+  const diff = await native<DiffResult>('getCommitDiff', { path: f.work }, detached, detail.changes[0].key);
+  assert.equal(diff.type, 'text');
+  const read = async () => {
+    const data = await f.call<Outgoing>('outgoing');
+    const summary = projectCounts(await f.call<Inventory>('inventory'), data.trees);
+    assert.deepEqual(new Set(data.commits.map(([h]) => h)), new Set(summary.outgoing));
+    return outgoingGroups(data);
+  };
+  const { groups, total } = await read();
+  assert.equal(total, 3);
+  const old = groups.find((g) => g.branch === 'old')!;
+  assert.equal(old.upstream, 'origin/old');
+  assert.equal(old.tree, undefined);
+  assert.equal(old.commits[0].owners, 3);
+  assert.equal(old.commits[0].subject, 'Shared → documentazione');
+  const topic = groups.find((g) => g.branch === 'topic')!;
+  assert.equal(topic.upstream, '');
+  assert.deepEqual(
+    topic.commits.map((c) => c.hash),
+    [tip, shared],
+  );
+  assert.deepEqual(
+    groups.find((g) => !g.branch)?.commits.map((c) => c.hash),
+    [detached, shared],
+  );
+  await f.call('push');
+  assert.equal((await read()).total, 3);
+  await git(f.work, 'push', 'origin', 'topic:other-name');
+  assert.equal((await read()).total, 1);
+  await git(f.work, 'push', 'origin', detached + ':refs/heads/audio');
+  assert.equal((await read()).total, 0);
+});
+
+test('inventory resolves annotated tags, remote-only commits and linked worktree changes', async (t) => {
+  const f = await setup(t);
+  const base = await git(f.work, 'rev-parse', 'HEAD');
+  await git(f.work, 'tag', '-a', 'release', '-m', 'release');
+  await git(f.work, 'push', '-u', 'origin', 'main');
+  const peer = await f.peer();
+  const hash = await f.commit(peer, 'remote only');
+  await git(peer, 'push');
+  await git(f.work, 'fetch');
+  const directory = path.join(f.root, 'child');
+  await git(f.work, 'worktree', 'add', '-b', 'topic', directory);
+  await writeFile(path.join(directory, 'changed'), 'pending');
+  const data = await f.call<Inventory>('inventory');
+  const state = await f.call<AppState>('refresh');
+  const s = projectCounts(data, state.worktrees[f.work]);
+  assert.deepEqual(
+    data.refs.find(([r]) => r === 'refs/heads/main'),
+    ['refs/heads/main', base, 'refs/remotes/origin/main'],
+  );
+  assert.equal(s.bases[0].hash, base);
+  assert.equal(s.bases[0].count, 1);
+  assert.equal(s.trees[f.work].behind, 1);
+  assert.equal(s.trees[directory].files, 1);
+  assert.equal(s.local, 0);
+  const preview = await f.call<MergePreview>(
+    'previewMerge',
+    { hash, reference: 'refs/remotes/origin/main' },
+    'main',
+  );
+  assert.equal(preview.behind, 1);
+  assert.equal(preview.blocker, null);
+  const out = await f.call<MergeOutcome>('executeMerge', preview.plan, 'auto');
+  assert.equal(out.head, hash);
+  assert.equal(out.cleanup, false);
+});
+test('non-fast-forward merge keeps both parents, cleanup protects ignored files and requires the exact source tree', async (t) => {
+  const f = await setup(t);
+  const directory = path.join(f.root, 'linked');
+  await git(f.work, 'worktree', 'add', '-b', 'topic', directory);
+  const hash = await f.commit(directory, 'first');
+  await writeFile(path.join(f.work, 'other'), 'main');
+  await git(f.work, 'add', 'other');
+  await git(f.work, 'commit', '-m', 'main');
+  const main = await git(f.work, 'rev-parse', 'HEAD');
+  const preview = await f.call<MergePreview>('previewMerge', { hash, reference: 'refs/heads/topic' }, 'main');
+  assert.equal(preview.fastForward, false);
+  assert.equal(preview.plan.conflict, false);
+  assert.deepEqual(preview.files, ['file.txt']);
+  const result = await f.call<MergeOutcome>('executeMerge', preview.plan, 'auto');
+  assert.equal(await git(f.work, 'rev-list', '--parents', '-1', 'HEAD'), [result.head, main, hash].join(' '));
+  const tree = (await f.call<AppState>('refresh')).worktrees[f.work][1];
+  await assert.rejects(f.call('cleanupMerge', preview.plan, result.head), /Worktree cambiato/);
+  const file = path.join(directory, 'local.ignored');
+  await writeFile(file, 'preserve');
+  await assert.rejects(f.call('cleanupMerge', preview.plan, result.head, tree), /bloccata/);
+  assert.equal(await readFile(file, 'utf8'), 'preserve');
+  await rm(file);
+  await f.call('cleanupMerge', preview.plan, result.head, tree);
+  assert.equal(await git(f.work, 'branch', '--list', 'topic'), '');
+  assert.equal((await f.call<AppState>('refresh')).worktrees[f.work].length, 1);
+});
+
+test('resolving a conflict with our original file still allows completing the merge without staged differences', async (t) => {
+  const f = await setup(t);
+  await git(f.work, 'switch', '-c', 'topic');
+  const hash = await f.commit(f.work, 'incoming');
+  await git(f.work, 'switch', 'main');
+  const before = await f.commit(f.work, 'our content');
+  const p = await f.call<MergePreview>('previewMerge', { hash, reference: 'refs/heads/topic' }, 'main');
+  await f.call('executeMerge', p.plan, 'auto', true);
+  await writeFile(path.join(f.work, 'file.txt'), 'our content');
+  await git(f.work, 'add', 'file.txt');
+  assert.equal(await git(f.work, 'status', '--porcelain'), '');
+  await native('commitStaged', { path: f.work }, 'Keep our version');
+  assert.equal(await git(f.work, 'show', '-s', '--format=%P', 'HEAD'), before + ' ' + hash);
+  assert.equal(await f.call('mergeHead'), null);
 });
