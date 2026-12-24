@@ -87,3 +87,36 @@ La pagina iniziale è quella di Vite, caricata da Playwright intercettando le ri
 `repro/rename.mjs` è una riproduzione separata del problema di attivazione del menu. Il test ordinario usa il clic DOM per raggiungere il modulo e verificare il salvataggio. Per riprodurre il problema con il puntatore usare `BROWSER=webkit node --import tsx --test tests/campaign/repro/rename.mjs` e ripetere con `BROWSER=chromium`. Vedere il rapporto sui problemi applicativi.
 
 Per i worktree collegati il driver convalida prima il rapporto con la radice tramite `openWorktree`. Un profilo di test separato rende quel percorso disponibile alle chiamate successive del driver senza duplicare la scheda nella UI. Questo adattamento del test non convalida la durata dell'autorizzazione nella memoria del desktop. I casi separati del servizio servono a verificare l'autorizzazione nella stessa istanza.
+
+## Comandi Tauri in una sessione condivisa
+
+`ipc.mjs` crea una copia temporanea, inserisce `ipc.rs` solo nella cartella dei test della copia e abilita `tauri/test` via CLI. Il modulo Rust include il file originale dei comandi e registra esplicitamente le azioni provate in un runtime Tauri simulato. Il percorso passa da richieste JSON, deserializzazione, stato condiviso e risposte Tauri. Non convalida la registrazione dei comandi nel binario finale, la finestra, gli eventi del SO, il Portachiavi o i dialoghi nativi.
+
+Usare la stessa shell delle prove precedenti e una build `dist/renderer` presente. Mantenere separati i profili IPC. Per conservare gli oggetti per LLVM e ripetere sullo stesso eseguibile indicare un target Cargo temporaneo dedicato.
+
+```zsh
+mkdir "$D/ipcprof"
+CARGO_TARGET_DIR="$D/ipc-target" LLVM_PROFILE_FILE="$D/ipcprof/%8m.profraw" node tests/campaign/ipc.mjs
+ipc=("$D"/ipc-target/debug/deps/ipc-*(.x))
+[[ ${#ipc} = 1 ]] || exit 1
+for i in 1 2 3; do
+  LLVM_PROFILE_FILE="$D/ipcprof/%8m.profraw" "$ipc[1]" --test-threads=1 || exit 1
+done
+llvm-profdata merge -sparse "$D"/ipcprof/*.profraw -o "$D/ipc.profdata"
+llvm-cov export -format=lcov -instr-profile="$D/ipc.profdata" -object "$ipc[1]" > "$D/ipc.info"
+```
+
+Per replicare l'aggregazione con smoke interrotto usare il percorso del binario dello smoke esatto e contenere i profili di questa prova in una cartella separata. Il binario rimane nel denominatore con contatori azzerati. Escluderlo dalla lista degli oggetti a cui si applica il profilo dei test riusciti. Prima di lanciare `ipc.mjs` salvare il binario dello smoke se si riutilizza lo stesso target Cargo.
+
+```zsh
+llvm-cov export -format=lcov -empty-profile -object src-tauri/target/debug/repopeek > "$D/desktop-empty.info"
+objects=()
+for bin in src-tauri/target/debug/deps/repopeek_core-*(.x) src-tauri/target/debug/deps/campaign-*(.x) src-tauri/target/debug/repopeek-test-driver; do
+  objects+=(-object "$bin")
+done
+llvm-profdata merge -sparse "$D"/prof/*.profraw -o "$D/all.profdata"
+llvm-cov export -format=lcov -instr-profile="$D/all.profdata" "${objects[@]}" > "$D/native.info"
+node "$TOOLS/coverage.mjs" report "$D/ts" "$D/native.info" "$D/desktop-empty.info" "$D/ipc.info" "$D/ts"/ui-*.json
+```
+
+L'aggregatore normalizza anche i percorsi dei file Rust inclusi tramite `../src/` e unisce per file e posizione. La misura resta riferita ai sorgenti della baseline. In caso di successo dello smoke usare i suoi contatori reali e il rapporto UI.

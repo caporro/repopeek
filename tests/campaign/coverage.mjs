@@ -81,7 +81,7 @@ if (mode === 'prepare') {
     let current, name;
     for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
       if (line.startsWith('SF:')) {
-        name = line.split('/src-tauri/src/')[1];
+        name = path.normalize(line.slice(3)).split('/src-tauri/src/')[1];
         current = undefined;
         if (!name || name.includes('tests.rs') || name.startsWith('bin/')) continue;
         current = result['src-tauri/src/' + name] ??= { lines: {}, branches: {} };
