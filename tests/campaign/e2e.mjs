@@ -451,3 +451,237 @@ test('outgoing review refuses changed HEAD, then a fresh plan succeeds without p
   assert.equal(git('branch', '--show-current'), 'topic');
   await finish();
 });
+
+test('linked checkout tracks a different name, protects the active tab and separates drafts and indexes', async (t) => {
+  const { page, button, root, git, work, finish } = await fixture(t, 'linked', async (s) => {
+    s.write('first.txt', 'local');
+    await s.service('add', [s.work]);
+  });
+  const picker = page.locator('.branch-picker select');
+  const linked = root + '/linked';
+  const tab = page.getByRole('tab').filter({ hasText: 'review' });
+  const title = page.getByLabel('Titolo commit');
+  await title.fill('Draft in main');
+  await page.locator('.graph-row [data-ref-key="remote:origin/release"]').click({ button: 'right' });
+  await button('Crea worktree da qui…').click();
+  await page.locator('.tree-dialog input[placeholder]').fill('review');
+  await page.locator('.tree-track input').check();
+  const directory = page.getByLabel('Nome della nuova cartella');
+  await directory.fill('../outside');
+  await check(button('Crea e apri worktree')).toBeDisabled();
+  await directory.fill('linked');
+  await button('Crea e apri worktree').click();
+  await check(picker).toHaveValue('review');
+  assert.equal(git('-C', linked, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/release');
+  await tab.click({ button: 'right' });
+  await check(page.getByRole('dialog')).toContainText('passa prima');
+  await check(button('Rimuovi…')).toBeDisabled();
+  await button('Annulla').click();
+  fs.writeFileSync(linked + '/second.txt', 'other');
+  await page.locator('.refresh-button').click();
+  await check(button('Aggiungi file second.txt allo staging')).toBeVisible();
+  await check(title).toHaveValue('');
+  await title.fill('Draft in review');
+  await tab.press('Home');
+  await check(page.locator('.wip-row')).toHaveCount(2);
+  await page.locator('.wip-row[data-worktree="' + work + '"]').click();
+  await check(title).toHaveValue('Draft in main');
+  await button('Aggiungi file first.txt allo staging').click();
+  await check(button('Rimuovi file first.txt dallo staging')).toBeVisible();
+  assert.equal(git('diff', '--cached', '--name-only'), 'first.txt');
+  assert.equal(git('-C', linked, 'diff', '--cached', '--name-only'), '');
+  await page.locator('.wip-row[data-worktree="' + linked + '"]').click();
+  await check(title).toHaveValue('Draft in review');
+  await tab.click();
+  await check(tab).toHaveAttribute('aria-selected', 'true');
+  await picker.selectOption('main');
+  await button('Apri worktree').click();
+  await check(picker).toHaveValue('main');
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(git('-C', linked, 'branch', '--show-current'), 'review');
+  await finish();
+});
+
+test('project switch, keyboard reorder, drag and restored selection use the saved JSON', async (t) => {
+  const { page, button, root, work, file, capture, finish } = await fixture(t, 'order', async (s) => {
+    const second = s.root + '/second';
+    s.git('clone', '-q', s.remote, second);
+    s.choose.push(second);
+    await s.service('add', s.choose);
+  });
+  const items = page.locator('.repo-strip');
+  const state = () => JSON.parse(fs.readFileSync(file));
+  await check(items).toHaveCount(2);
+  await button('Azioni per demo').press('ArrowDown');
+  await check(items.first()).toHaveAttribute('aria-label', 'Repository second');
+  assert.deepEqual(
+    state().repositories.map((x) => x.path),
+    [root + '/second', work],
+  );
+  await items.first().press('Enter');
+  await check(page.locator('.branch-picker select')).toHaveValue('release');
+  await check.poll(() => state().preferences.selectedRepository).toBe(root + '/second');
+  await button('Azioni per demo').dragTo(items.first(), { targetPosition: { x: 10, y: 5 } });
+  await check(items.first()).toHaveAttribute('aria-label', 'Repository demo');
+  assert.deepEqual(
+    state().repositories.map((x) => x.path),
+    [work, root + '/second'],
+  );
+  await capture();
+  await page.reload();
+  await check(page.locator('.repo-strip.selected')).toHaveAttribute('aria-label', 'Repository second');
+  await button('Seleziona repository demo').click();
+  await check(page.locator('.branch-picker select')).toHaveValue('main');
+  await check.poll(() => state().preferences.selectedRepository).toBe(work);
+  await finish();
+});
+
+test('graph retry, virtualized history, deep selection, keyboard navigation and stale decorations', async (t) => {
+  const { page, button, git, work, finish } = await fixture(t, 'deep', async (s) => {
+    const start = s.git('rev-parse', 'main');
+    const commits = Array.from({ length: 132 }, (_, i) => {
+      const msg = 'Milestone ' + (i + 1);
+      return (
+        'commit refs/heads/long\ncommitter Fixture <test@localhost> ' +
+        (1700000000 + i) +
+        ' +0000\ndata ' +
+        msg.length +
+        '\n' +
+        msg +
+        '\n' +
+        (i ? '' : 'from ' + start + '\n') +
+        (i === 65 ? 'M 100644 inline marker.txt\ndata 3\none\n' : '') +
+        '\n'
+      );
+    }).join('');
+    const { execFileSync } = await import('node:child_process');
+    execFileSync('/usr/bin/git', ['-C', s.work, 'fast-import', '--quiet'], { input: commits + 'done\n' });
+    await s.service('add', [s.work]);
+    s.expectedError = (cmd, e) => cmd === 'get_graph_index' && e.message === 'Indice in pausa';
+    s.mock.get_graph_index = () => {
+      delete s.mock.get_graph_index;
+      throw Error('Indice in pausa');
+    };
+  });
+  await check(page.locator('.graph-error')).toContainText('Indice in pausa');
+  await button('Ricarica cronologia').click();
+  const tip = git('rev-parse', 'long'),
+    middle = git('rev-parse', 'long~66');
+  await check(page.locator('.graph-row[data-hash="' + tip + '"]')).toBeVisible();
+  await button('Vai a HEAD').click();
+  const selected = page.locator('.graph-row.selected');
+  await check(selected).toHaveAttribute('data-hash', git('rev-parse', 'HEAD'));
+  assert.ok((await page.locator('.graph-row').count()) < 100);
+  await page.keyboard.press('Control+f');
+  const search = page.getByLabel('Cerca nella cronologia');
+  await check(search).toBeFocused();
+  await search.fill('Milestone 66');
+  await search.press('Enter');
+  await check(selected).toHaveAttribute('data-hash', middle);
+  await check(page.locator('.file-row[title="marker.txt"]')).toBeVisible();
+  git('tag', 'mid', middle);
+  await page.locator('.refresh-button').click();
+  await check(page.locator('.selection-heading')).toContainText('mid');
+  await search.fill('Milestone 12');
+  await button('Risultato successivo').click();
+  await check(selected).not.toHaveAttribute('data-hash', middle);
+  await button('Risultato precedente').click();
+  await search.press('Escape');
+  const divider = page.getByRole('separator').first();
+  const box = await divider.boundingBox();
+  const start = Number(await divider.getAttribute('aria-valuenow'));
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await check(divider).toHaveAttribute('aria-valuenow', String(start + 24));
+  const layout = await page.evaluate(
+    (work) => JSON.parse(localStorage.getItem('repopeek.graph.' + work)),
+    work,
+  );
+  assert.equal(layout.refs, start + 24);
+  await divider.dblclick();
+  await check(divider).toHaveAttribute('aria-valuenow', String(start));
+  assert.equal(git('branch', '--show-current'), 'main');
+  await finish();
+});
+
+test('stash read failure, keyboard focus, untracked exclusion, stale restore and retry', async (t) => {
+  const { page, button, git, toolbar, work, root, finish } = await fixture(t, 'stash', async (s) => {
+    s.write('extra.txt', 'untracked');
+    s.write('code.ts', 'changed');
+    await s.service('add', [s.work]);
+    s.expectedError = (cmd, e) =>
+      (cmd === 'get_stashes' && e.message === 'Lista sospesa') ||
+      (cmd === 'restore_stash' && /stash/i.test(e.message));
+    s.mock.get_stashes = () => {
+      delete s.mock.get_stashes;
+      throw Error('Lista sospesa');
+    };
+  });
+  const open = () => button('Stash', toolbar).click();
+  const close = button('Chiudi stash');
+  await open();
+  await check(page.locator('.stash-error')).toContainText('Lista sospesa');
+  await close.press('Shift+Tab');
+  await check(button('Salva stash')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await check(close).toBeFocused();
+  await close.press('Escape');
+  await open();
+  await page.locator('.stash-checkbox input').uncheck();
+  await button('Salva stash').click();
+  await check(toolbar.getByRole('status')).toContainText('Stash salvato');
+  assert.equal(git('status', '--porcelain'), '?? extra.txt');
+  await open();
+  await page.locator('.stash-checkbox input').uncheck();
+  await check(button('Salva stash')).toBeDisabled();
+  const restore = button('Ripristina stash@{0}');
+  await check(restore).toBeDisabled();
+  await close.click();
+  fs.renameSync(work + '/extra.txt', root + '/extra.txt');
+  await page.locator('.refresh-button').click();
+  await check(button('Pull', toolbar)).toBeEnabled();
+  await open();
+  await check(restore).toBeEnabled();
+  const old = git('rev-parse', 'stash');
+  git('stash', 'drop');
+  await restore.click();
+  await check(page.locator('.notice')).toContainText(/stash/i);
+  assert.equal(git('status', '--porcelain'), '');
+  git('stash', 'store', old);
+  await close.click();
+  await open();
+  await restore.click();
+  await check(toolbar.getByRole('status')).toContainText('Stash ripristinato');
+  assert.equal(git('status', '--porcelain'), 'M code.ts');
+  assert.equal(fs.readFileSync(root + '/extra.txt', 'utf8'), 'untracked\n');
+  await finish();
+});
+
+test('integration targets are reversible and squash preserves the source and its content', async (t) => {
+  const { page, button, git, work, finish } = await fixture(t, 'squash', topic);
+  const tip = git('rev-parse', 'topic');
+  const targets = () =>
+    page.evaluate((work) => JSON.parse(localStorage.getItem('repopeek.integrationTargets.' + work)), work);
+  const topics = page.locator('.project-unmerged');
+  await topics.click();
+  await button('Configura…').click();
+  await page.getByLabel('topic', { exact: true }).check();
+  await button('Salva').click();
+  await check(topics).toHaveText('0');
+  assert.ok((await targets()).includes('topic'));
+  await button('Configura…').click();
+  await button('Ripristina predefiniti').click();
+  await check(topics).toHaveText('1');
+  await button('Merge…').click();
+  await page.getByLabel('Strategia').selectOption('squash');
+  await button('Conferma merge').click();
+  await check(page.locator('.merge-form h2')).toContainText('Merge completato');
+  assert.equal(git('rev-parse', 'topic'), tip);
+  assert.notEqual(git('rev-parse', 'HEAD'), tip);
+  assert.equal(git('rev-parse', 'HEAD^{tree}'), git('rev-parse', 'topic^{tree}'));
+  assert.equal(git('rev-parse', 'HEAD~1'), git('rev-parse', 'origin/release'));
+  await button('Chiudi').click();
+  await finish();
+});

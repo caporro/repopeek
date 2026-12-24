@@ -97,6 +97,7 @@ export async function fixture(t, id, setup = () => {}, engine = 'chromium') {
   git('remote', 'add', 'origin', remote);
   git('push', '-u', 'origin', 'main:release');
   await setup(state);
+  const opened = new Map();
   async function invoke(cmd, a = {}) {
     calls.push(cmd);
     if (Object.hasOwn(state.mock, cmd)) return state.mock[cmd](a);
@@ -108,7 +109,15 @@ export async function fixture(t, id, setup = () => {}, engine = 'chromium') {
       case 'open_worktree':
         assert.equal(a.root, work);
         assert.equal(path.dirname(a.path), root);
-        return service('openWorktree', a.root, a.path);
+        // The headless driver is stateless. Mirror only worktrees it has verified
+        // in a second profile so later calls can exercise the same checkout.
+        const overview = await service('openWorktree', a.root, a.path);
+        if (!opened.has(a.path) && a.path !== work) {
+          const linked = path.join(root, 'linked-' + opened.size + '.json');
+          await native('service', linked, 'add', [a.path]);
+          opened.set(a.path, linked);
+        }
+        return overview;
 
       case 'add_repositories':
         return service('add', state.choose);
@@ -117,7 +126,9 @@ export async function fixture(t, id, setup = () => {}, engine = 'chromium') {
       case 'save_preferences':
         return service('preferences', a.preferences);
     }
-    assert.equal(a.path, work, cmd);
+    const registered = state.choose.includes(a.path) || opened.has(a.path);
+    assert.ok(registered && path.dirname(a.path) === root, cmd);
+    if (cmd === 'manage_worktree') assert.ok(['remove', 'lock', 'unlock', 'prune'].includes(a.request.kind));
     if (cmd === 'checkout' && a.request.directory) assert.equal(path.dirname(a.request.directory), root);
     const direct = Object.hasOwn(reads, cmd);
     const mapping = direct ? reads : commands;
@@ -126,8 +137,8 @@ export async function fixture(t, id, setup = () => {}, engine = 'chromium') {
     const params = keys.map((k) => a[k]);
     while (params.length && params.at(-1) === undefined) params.pop();
     const data = await (direct
-      ? native(method, { path: work }, ...params)
-      : service(method, work, ...params));
+      ? native(method, { path: a.path }, ...params)
+      : native('service', opened.get(a.path) ?? file, method, a.path, ...params));
     if (state.slug && ['get_graph_index', 'inventory'].includes(cmd)) data.githubRepo = state.slug;
     return data;
   }
