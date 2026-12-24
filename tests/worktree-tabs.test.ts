@@ -97,3 +97,21 @@ test('WIPs use each available path, actual active file count and disambiguated d
   assert.equal(rows[1].files, 2);
   assert.equal(treeWips([a, x], undefined, { path: x.path, files: 1, head: 'new' })[0].head, 'new');
 });
+
+test('storage read failure falls back to one tab, then in-memory choices take precedence', () => {
+  const session = worktreeSelection(() => {
+    throw Error('disabled');
+  });
+  assert.equal(session.isAll(a.path), false);
+  session.setAll(a.path, true);
+  assert.equal(session.isAll(a.path), true);
+  assert.equal(session.isAll(b.path), false);
+  assert.deepEqual(
+    treeWips(
+      [{ ...a, head: '00000000' }],
+      { [a.path]: { files: 2, local: 0, detached: true } },
+      { path: b.path, files: 0 },
+    ).map((wip) => wip.head),
+    [undefined],
+  );
+});

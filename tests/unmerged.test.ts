@@ -88,3 +88,14 @@ test('no arbitrary target for repositories with multiple nonstandard branches', 
   assert.equal(projectCounts(data, []).integration.ready, false);
   assert.equal(projectCounts(data, [], undefined, ['b']).integration.groups[0].name, 'a');
 });
+
+test('symbolic remote HEAD is never offered as a merge source even when its tip is ahead', () => {
+  const result = projectCounts(
+    inventory('c a\nb a\na', { 'heads/master': 'a', 'remotes/origin/HEAD': 'c', 'remotes/team/topic': 'b' }),
+    [],
+  ).integration;
+  assert.deepEqual(result.targets, ['master']);
+  assert.deepEqual(result.groups.map(topicName), ['team/topic']);
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.solo, ['refs/heads/master', 'refs/remotes/team/topic']);
+});

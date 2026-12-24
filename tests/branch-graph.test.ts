@@ -193,7 +193,9 @@ test('same-name tags, different names, and additional remotes remain individuall
     commit('tip', [], [local], ['origin/' + local, 'fork/' + local, 'origin/v2.0'], ['v2.0.24-full', local]),
   ];
   const graph = buildBranchGraph(commits, { current: 'fix', pin: 'refs/remotes/origin/' + local });
-  const row = graph.rowForHash('tip')!;
+  const row = graph.rowForHash('tip');
+  assert.ok(row);
+  assert.equal(graph.rowForHash('missing'), undefined);
   assert.equal(graph.columns, 1);
   assert.equal(row.badges?.length, 5);
   assert.equal(row.badges?.[0].remote?.pinned, true);

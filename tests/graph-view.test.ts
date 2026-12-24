@@ -61,6 +61,7 @@ test('graph compares actual reachability, including merges, upstream, and a diff
   });
   assert.equal(branchSync(index, lookup, 'work').ahead, 0);
   assert.equal(branchSync(index, lookup, 'other').behind, 0);
+  assert.doesNotThrow(() => branchSync(index, lookup, 'constructor'));
   assert.equal(branchSync(index, lookup, 'constructor').upstream, undefined);
   const missing = { ...index, upstreams: { main: 'origin/missing' } };
   assert.equal(branchSync(missing, lookup, 'main').ahead, undefined);
@@ -125,4 +126,24 @@ test('pin follows the chosen ref or repository default, explicit unpin remains u
   assert.equal(resolvePin(lookup.tips, null, 'main', 'work'), undefined);
   assert.equal(resolvePin(lookup.tips, 'refs/heads/old', undefined, 'work'), 'refs/heads/work');
   assert.equal(ancestors(lookup.byHash, ['a', 'r']).size, 5);
+});
+
+test('unknown parents, cycles, stale filters and inherited branch names never invent upstreams', () => {
+  const byHash = new Map([
+    ['a', entry('a', ['b', 'unknown'])],
+    ['b', entry('b', ['a'])],
+  ]);
+  assert.deepEqual([...ancestors(byHash, ['a'])], ['a', 'b']);
+  const inherited = {
+    ...index,
+    upstreams: Object.create({ topic: 'origin/main' }),
+    pushTargets: Object.create({ topic: 'fork/main' }),
+  };
+  assert.deepEqual(branchSync(inherited, lookup, 'topic'), { upstream: undefined, pushTarget: undefined });
+  const detached = filterGraph(index, lookup, 'detached', {
+    hidden: ['refs/heads/gone'],
+    solo: ['refs/heads/missing'],
+  });
+  assert.equal(detached.showCurrent, true);
+  assert.deepEqual(detached.commits, index.commits);
 });

@@ -137,3 +137,30 @@ test('WorkLume separates production, latest other-line tag, unrelated forks and 
   );
   assert.equal(s.other, 2);
 });
+
+test('zero files are known, equal tips have exact zero divergence and unavailable trees are excluded', () => {
+  const clean = tree('feature', 'feature');
+  const unavailable = { ...tree('external', 'wrong'), available: false };
+  const result = projectCounts({ ...data, files: { feature: 0, external: 99 } }, [clean, unavailable]);
+  assert.equal(result.incomplete, false);
+  assert.equal(result.files, 0);
+  assert.deepEqual(result.trees, {
+    feature: { local: 0, files: 0, upstream: 'origin/feature', ahead: 0, behind: 0, detached: false },
+  });
+});
+
+test('a detached checkout owns its commits, and a snapshot with orphans has to be reread', () => {
+  const detached = tree('separate', 'child', null);
+  const outgoing = outgoingGroups({
+    trees: [detached],
+    refs: [],
+    commits: [['child', ['published'], 'pending']],
+  });
+  assert.equal(outgoing.total, 1);
+  assert.equal(outgoing.groups[0].branch, null);
+  assert.equal(outgoing.groups[0].tree, detached);
+  assert.throws(
+    () => outgoingGroups({ trees: [], refs: [], commits: [['orphan', [], 'lost tip']] }),
+    /Aggiorna/,
+  );
+});

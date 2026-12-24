@@ -46,3 +46,14 @@ test('mixed staged/working deletion states preserve distinct file totals', () =>
 test('clean repositories have zero counts', () => {
   assert.deepEqual(summarizeChanges([]), { modified: 0, added: 0, deleted: 0 });
 });
+
+test('conflicts override stale staging categories independently of the order of observations', () => {
+  const changes = [
+    change('collision', 'conflict'),
+    change('collision', 'deleted', 'staged'),
+    change('second', 'added', 'staged'),
+    change('second', 'conflict'),
+  ];
+  for (const input of [changes, [...changes].reverse()])
+    assert.deepEqual(summarizeChanges(input), { added: 0, deleted: 0, modified: 2 });
+});

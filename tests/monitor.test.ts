@@ -365,3 +365,104 @@ test('header separates stale, failed and anomalous readings from expected suspen
   assert.equal(result.tone, 'warn');
   assert.deepEqual(result.details, ['CPU al 90%', 'RAM al 91%', 'Disco al 97%', 'kinetios-api · Assente']);
 });
+
+test('a partial run update does not renew the full list and invalid dates cannot overwrite it', async (t) => {
+  data.clear();
+  t.after(() => data.clear());
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const valid = {
+    id: 7,
+    headSha: sha,
+    headBranch: null,
+    status: 'in_progress',
+    conclusion: null,
+    event: 'push',
+    updatedAt: '2026-03-29T01:15:00+01:00',
+  };
+  const runs = runSource('fixture/releases');
+  await runs.read(async () => [valid]);
+  t.mock.timers.tick(snapshotLifetime);
+  const partial = { ...valid, status: 'completed' };
+  await runs.read(async () => [partial], true, true);
+  assert.equal(runs.get().received, 100000);
+  assert.equal(isFresh(runs.get().received), false);
+  assert.deepEqual(runSource('fixture/releases').get().value, [partial]);
+  for (const malformed of [{ updatedAt: 'not-a-date' }, { headSha: 'bad' }, { id: NaN }]) {
+    await runs.read(async () => [{ ...valid, ...malformed }], true);
+    assert.match(runs.get().error!, /non validi/);
+    assert.deepEqual(runSource('fixture/releases').get().value, [partial]);
+  }
+  await runs.read(async () => []);
+  assert.deepEqual(runs.get(), { value: [], received: 100000 + snapshotLifetime });
+});
+
+test('host subscriptions stop after disposal and revocation affects only that host', async (t) => {
+  data.clear();
+  t.after(() => data.clear());
+  const monitor = new HostMonitor({
+    configuredHosts: async () => ['wn4', 'wn5'],
+    hostStatus: async (id) => ({ ...host, host: id }),
+  });
+  let events = 0;
+  const stop = monitor.subscribe(() => events++);
+  await monitor.refresh('startup');
+  assert.equal(events, 1);
+  stop();
+  monitor.tokenChanged('wn4', false);
+  assert.deepEqual(monitor.getAccess().configured, ['wn5']);
+  assert.equal(monitor.machines.wn5.get().value?.host, 'wn5');
+  assert.equal(monitor.machines.wn4.get().value, undefined);
+  monitor.tokenChanged('wn5', false);
+  monitor.tokenChanged('wn4', true);
+  assert.deepEqual(monitor.getAccess().configured, ['wn4']);
+  assert.equal(events, 1);
+});
+
+test('a removed host ignores a pending failure and a new credential can get a fresh sample', async (t) => {
+  data.clear();
+  t.after(() => data.clear());
+  const gate = deferred<void>();
+  let loads = 0;
+  const monitor = new HostMonitor({
+    configuredHosts: async () => ['wn4'],
+    hostStatus: async () => {
+      if (++loads === 1) {
+        await gate.promise;
+        throw Error('obsolete-denial');
+      }
+      return host;
+    },
+  });
+  await monitor.configuredHosts();
+  const old = monitor.read('wn4', 'manual');
+  await Promise.resolve();
+  monitor.tokenChanged('wn4', true);
+  await monitor.read('wn4', 'manual');
+  gate.resolve();
+  await old;
+  assert.equal(loads, 2);
+  assert.equal(monitor.machines.wn4.get().value, host);
+  assert.equal(monitor.machines.wn4.get().error, undefined);
+  assert.ok(!JSON.stringify([...data]).includes('obsolete-denial'));
+  const snapshot = hostSource('wn4');
+  let changes = 0;
+  const stop = snapshot.subscribe(() => changes++);
+  snapshot.clear();
+  stop();
+  snapshot.clear();
+  assert.equal(changes, 1);
+});
+
+test('rechecking configuration clears a removed source while startup health remains a warning', async (t) => {
+  data.clear();
+  t.after(() => data.clear());
+  let active: Host[] = ['wn4'];
+  const monitor = new HostMonitor({ configuredHosts: async () => active, hostStatus: async () => host });
+  await monitor.refresh('startup');
+  active = [];
+  await monitor.configuredHosts();
+  assert.deepEqual(monitor.machines.wn4.get(), {});
+  assert.equal(hostSource('wn4').get().value, undefined);
+  assert.deepEqual(containerState({ ...example, health: 'starting' }), { tone: 'warn', label: 'In avvio' });
+  assert.equal(containerState({ ...example, state: 'unknown', expected: null, exitCode: 0 }).tone, 'muted');
+});

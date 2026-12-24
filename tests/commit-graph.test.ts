@@ -212,3 +212,32 @@ test('a new branch reuses a free lane without moving a pending merge parent', ()
   assert(other.edges.some((edge) => edge.start === 'top' && edge.from === 1 && edge.to === 1));
   assert(other.edges.some((edge) => edge.start === 'node' && edge.from === 0 && edge.to === 1));
 });
+
+test('duplicate parents produce exactly one edge per identity and retain first-parent order', () => {
+  const input = [
+    { hash: 'merge', parents: ['left', 'left', 'right', 'left'] },
+    { hash: 'left', parents: ['base'] },
+    { hash: 'right', parents: ['base'] },
+    { hash: 'base', parents: [] },
+  ];
+  const { rows, columns } = buildCommitGraph(input);
+  assert.equal(columns, 2);
+  checkPaths(input, rows);
+  assert.deepEqual(
+    rows[0].edges.map((e) => e.to),
+    [0, 1],
+  );
+});
+
+test('independent roots rotate palette in order and skip the reserved pinned color', () => {
+  const input = Array.from({ length: GRAPH_COLOR_COUNT + 2 }, (_, i) => ({ hash: String(i), parents: [] }));
+  for (const pinned of [undefined, 'later']) {
+    const start = pinned ? 1 : 0;
+    const { rows } = buildCommitGraph(input, pinned);
+    assert.deepEqual(
+      rows.map((r) => r.color),
+      input.map((_, i) => start + (i % (GRAPH_COLOR_COUNT - start))),
+    );
+    assert.ok(rows.every((r) => r.column === start && r.edges.length === 0));
+  }
+});
