@@ -137,3 +137,33 @@ test('native settings preserve invalid optional values and write private atomic 
   await store.update((current) => ({ ...current, repositories: [{ path: '/project' }] }));
   assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
+
+test('M44 rename counts UTF-16 units before trimming and invalid input cannot replace the last name', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'repopeek-rename-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await exec('/usr/bin/git', ['init', '-b', 'main', root]);
+  const file = path.join(root, '.git', 'settings.json');
+  await native('service', file, 'add', [root]);
+  const rename = (name: string) => native<Settings>('service', file, 'rename', root, name);
+  const valid = '📝'.repeat(60);
+  await assert.doesNotReject(rename(valid));
+  for (const name of [valid + ' ', 'bad\nname', '\t']) {
+    await assert.rejects(rename(name), /Nome non valido/);
+    assert.equal((await new SettingsStore(file).load()).repositories[0].name, valid);
+  }
+  assert.deepEqual((await rename('  ')).repositories, [{ path: root }]);
+});
+
+test('M45 stale keys use a byte limit and malformed requests cannot select a different repository', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'repopeek-keys-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'settings.json');
+  const diff = (key: string) => native('service', file, 'diff', root, key);
+  const max = 'è'.repeat(16384);
+  await assert.rejects(diff(max), /Repository non presente/);
+  for (const invalid of [max + 'a', 'a\0b']) await assert.rejects(diff(invalid), /File non valido/);
+  await assert.rejects(native('service', file, 'commitDiff', root, 'bad', 'key'), /Commit o file non valido/);
+  await assert.rejects(native('service', file, 'stash', root, 'title', 'yes'), /Opzione stash non valida/);
+  await assert.rejects(native('service', file, 'unknown'), /Metodo sconosciuto/);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+});

@@ -207,7 +207,7 @@ test('push refuses ambiguous or missing destinations, then tracks the sole remai
 
   await git(work, 'config', '--unset', 'remote.pushDefault');
   await git(work, 'remote', 'remove', 'other');
-  await call('push');
+  await assert.doesNotReject(call('push'));
   assert.equal(await git(remote, 'rev-parse', 'main'), await git(work, 'rev-parse', 'HEAD'));
   assert.equal(await git(work, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'team/main');
 });
@@ -838,6 +838,7 @@ test('inventory resolves annotated tags, remote-only commits and linked worktree
     data.refs.find(([r]) => r === 'refs/heads/main'),
     ['refs/heads/main', base, 'refs/remotes/origin/main'],
   );
+  assert.ok(data.refs.some(([ref, oid]) => ref === 'refs/tags/release' && oid === base));
   assert.equal(s.bases[0].hash, base);
   assert.equal(s.bases[0].count, 1);
   assert.equal(s.trees[f.work].behind, 1);
@@ -914,4 +915,145 @@ test('merge preview distinguishes equivalent patches and a net zero merge from a
   assert.equal(preview.commits.length, 1);
   assert.deepEqual(preview.files, []);
   assert.equal(preview.plan.conflict, false);
+});
+
+test('M51 forty details preserve requested order, duplicates and the forty-first are rejected', async (t) => {
+  const f = await setup(t);
+  for (let i = 1; i <= 40; i++) await git(f.work, 'commit', '--allow-empty', '-m', 'batch ' + i);
+  const all = (await git(f.work, 'rev-list', 'HEAD')).split('\n');
+  const selected = all.slice(0, 40).reverse();
+  const result = f.details(...selected);
+  await assert.doesNotReject(result);
+  assert.deepEqual(
+    (await result).map((c) => c.hash),
+    selected,
+  );
+  await assert.rejects(f.details(...all), /Elenco dei commit/);
+  await assert.rejects(f.details(all[0], all[0]), /Elenco dei commit/);
+  assert.deepEqual(await f.details(), []);
+});
+
+test('M53 stash validates UTF-16 boundaries before writing and keeps the entry after restore', async (t) => {
+  const f = await setup(t);
+  const title = '📝'.repeat(120);
+  await makeLocalChanges(f.work);
+  for (const invalid of [title + 'x', 'multi\nline']) {
+    await assert.rejects(f.call('stash', invalid, true), /Messaggio stash/);
+    assert.deepEqual(await f.call('stashes'), []);
+  }
+  await assertLocalChanges(f.work);
+  await assert.doesNotReject(f.call('stash', title, true));
+  const [entry] = await f.call<StashEntry[]>('stashes');
+  assert.ok(entry.subject.endsWith(title));
+  await f.call('restoreStash', entry.hash);
+  await assertLocalChanges(f.work);
+  assert.deepEqual(await f.call('stashes'), [entry]);
+});
+
+test('M61 checkout refuses reserved names, invalid tracking and internal destinations before writing', async (t) => {
+  const f = await setup(t);
+  const hash = await git(f.work, 'rev-parse', 'HEAD');
+  const req = { hash, track: false, existing: false, reference: 'refs/heads/main' };
+  for (const newBranch of ['HEAD', '-bad', 'x..y'])
+    await assert.rejects(f.call('checkout', { ...req, newBranch }), /Nome branch non valido/);
+  await assert.rejects(f.call('checkout', { ...req, track: true, newBranch: 'topic' }), /tracking/);
+  await assert.rejects(f.call('checkout', { ...req, existing: true }), /branch locale libero/);
+  await assert.rejects(
+    f.call('checkout', { ...req, directory: path.join(f.work, '.git', 'bad') }),
+    /interna|interni/,
+  );
+  await assert.rejects(f.call('checkout', { ...req, hash: 'abc' }), /commit non valido/);
+  assert.equal(await git(f.work, 'branch', '--format=%(refname:short)'), 'main');
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  assert.equal((await f.call<AppState>('refresh')).worktrees[f.work].length, 1);
+});
+
+test('M62 worktree review distinguishes private names, empty output, nested repositories and active tabs', async (t) => {
+  const f = await setup(t);
+  const directory = path.join(f.root, 'review');
+  await writeFile(path.join(f.work, '.git', 'info', 'exclude'), 'dist/\n');
+  await git(f.work, 'worktree', 'add', '-b', 'topic', directory);
+  const [main, tree] = (await f.call<AppState>('refresh')).worktrees[f.work];
+  assert.match((await f.call<RemovalReview>('worktreeRemovalReview', main)).blocker!, /principale/);
+  await assert.rejects(
+    f.call('manageWorktree', { kind: 'remove', tree, active: directory }),
+    /altro worktree/,
+  );
+  const output = path.join(directory, 'dist');
+  await mkdir(path.join(output, 'empty'), { recursive: true });
+  for (const name of ['private_key.backup', 'credentials.json', '.ssh', 'archive.SQL', 'file.env.local'])
+    await writeFile(path.join(output, name), 'fixture contents');
+  const review = () => f.call<RemovalReview>('worktreeRemovalReview', tree);
+  const snapshot = await review();
+  assert.deepEqual(snapshot.generated, ['dist/empty/']);
+  assert.deepEqual(snapshot.attention, [
+    'dist/.ssh',
+    'dist/archive.SQL',
+    'dist/credentials.json',
+    'dist/file.env.local',
+    'dist/private_key.backup',
+  ]);
+  assert.ok(!JSON.stringify(snapshot).includes('fixture contents'));
+  await mkdir(path.join(output, '.git'));
+  await assert.rejects(review(), /annidato/);
+  assert.equal(await readFile(path.join(output, 'private_key.backup'), 'utf8'), 'fixture contents');
+});
+
+test('partial fetch records the first update in Git, leaves files intact and recovers on retry', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  const base = await git(f.work, 'rev-parse', 'HEAD');
+  const peer = await f.peer();
+  const next = await f.commit(peer, 'remote update');
+  await git(peer, 'push');
+  const missing = path.join(f.root, 'missing.git');
+  await git(f.work, 'remote', 'add', 'z-second', missing);
+  await makeLocalChanges(f.work);
+  await assert.rejects(f.call('fetch'), /missing\.git|remote repository/);
+  assert.equal(await git(f.work, 'rev-parse', 'origin/main'), next);
+  assert.equal(await git(f.work, 'for-each-ref', 'refs/remotes/z-second/'), '');
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), base);
+  await assertLocalChanges(f.work);
+  await git(f.work, 'remote', 'set-url', 'z-second', f.remote);
+  await f.call('fetch');
+  for (const remote of ['origin', 'z-second'])
+    assert.equal(await git(f.work, 'rev-parse', remote + '/main'), next);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), base);
+  await assertLocalChanges(f.work);
+});
+
+test('rejected push preserves both tips until a verified retry and does not publish other refs', async (t) => {
+  const f = await setup(t);
+  await f.call('push');
+  const base = await git(f.remote, 'rev-parse', 'main');
+  const next = await f.commit(f.work, 'next');
+  await git(f.work, 'branch', 'private');
+  const hook = path.join(f.remote, 'hooks', 'pre-receive');
+  await writeFile(hook, '#!/bin/sh\necho fixture-denied >&2\nexit 1\n', { mode: 0o700 });
+  await assert.rejects(f.call('push'), /fixture-denied|hook declined/);
+  assert.equal(await git(f.remote, 'rev-parse', 'main'), base);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), next);
+  await rm(hook);
+  await f.call('push');
+  assert.equal(await git(f.remote, 'rev-parse', 'main'), next);
+  assert.equal(await git(f.remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'), 'refs/heads/main');
+});
+
+test('an already integrated hash and missing or stale merge sources cannot move the target', async (t) => {
+  const f = await setup(t);
+  const hash = await git(f.work, 'rev-parse', 'HEAD');
+  const preview = (source: object, target = 'main') => f.call<MergePreview>('previewMerge', source, target);
+  await assert.rejects(preview({ hash: 'x' }), /Origine non valida/);
+  await assert.rejects(preview({ hash }, 'absent'), /destinazione|Destinazione/);
+  await assert.rejects(preview({ hash, reference: 'refs/heads/main' }), /coincidono|divers|stesso/);
+  const p = await preview({ hash });
+  assert.deepEqual(p.commits, []);
+  await assert.rejects(f.call('executeMerge', p.plan, 'auto'), /Nessun commit da integrare/);
+  await git(f.work, 'switch', '-c', 'other');
+  const orphan = await f.commit(f.work, 'unreachable');
+  await git(f.work, 'switch', 'main');
+  await git(f.work, 'branch', '-D', 'other');
+  await assert.rejects(preview({ hash: orphan }), /non raggiungibile/);
+  assert.equal(await git(f.work, 'rev-parse', 'HEAD'), hash);
+  assert.equal(await git(f.work, 'status', '--porcelain'), '');
 });

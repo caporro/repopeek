@@ -293,7 +293,7 @@ test('commit validates UTF-16 length before writing and keeps later edits out of
     assert.equal(await git(root, 'show', ':draft.txt'), 'ready\n');
     assert.equal(await readFile(file, 'utf8'), 'later\n');
   }
-  await commitStaged(repo, limit);
+  await assert.doesNotReject(commitStaged(repo, limit));
   assert.equal(await git(root, 'log', '-1', '--format=%s'), limit + '\n');
   assert.equal(await git(root, 'show', 'HEAD:draft.txt'), 'ready\n');
   assert.equal(await readFile(file, 'utf8'), 'later\n');
@@ -423,4 +423,82 @@ test('bulk unstage before the first commit preserves all file contents', async (
   assert.equal(status.changes.length, 2);
   assert(status.changes.every((change) => change.kind === 'untracked' && change.section === 'working'));
   assert.equal(await readFile(path.join(root, 'src/second.txt'), 'utf8'), 'second\n');
+});
+
+test('M48 exactly two MiB remain readable in working, index and history', async (t) => {
+  const root = await fixture(t);
+  const repo = { path: root };
+  const file = path.join(root, 'limit');
+  const body = 'a'.repeat(MAX_FILE_BYTES);
+  await writeFile(file, body);
+  const check = (diff: Awaited<ReturnType<typeof getDiff>>) => {
+    assert.equal(diff.type, 'text');
+    assert.equal(diff.modified.length, MAX_FILE_BYTES);
+    assert.equal(diff.modified, body);
+  };
+  check(await getDiff(repo, 'working:limit'));
+  await stage(repo);
+  check(await getDiff(repo, 'staged:limit'));
+  await commitStaged(repo, 'limit');
+  const [saved] = (await getHistoryPage(repo)).commits;
+  check(await getCommitDiff(repo, saved.hash, saved.changes[0].key));
+  await writeFile(file, body + 'a');
+  const over = await getDiff(repo, 'working:limit');
+  assert.equal(over.type, 'message');
+  assert.equal(over.reason, 'large');
+});
+
+test('M49 exact file selection retries after index contention without staging its sibling', async (t) => {
+  const root = await fixture(t);
+  const file = path.join(root, 'draft');
+  await writeFile(file, 'base');
+  await commit(root);
+  await writeFile(file, 'next');
+  await writeFile(file + '-old', 'skip');
+  const lock = path.join(root, '.git', 'index.lock');
+  await writeFile(lock, 'owned by fixture');
+  const select = () => stage({ path: root }, { kind: 'file', path: 'draft' });
+  await assert.rejects(select(), /index.lock/);
+  assert.equal(await readFile(lock, 'utf8'), 'owned by fixture');
+  assert.equal(await git(root, 'show', ':draft'), 'base');
+  await rm(lock);
+  await assert.doesNotReject(select());
+  assert.equal(await git(root, 'show', ':draft'), 'next');
+  assert.equal(await git(root, 'diff', '--cached', '--name-only'), 'draft\n');
+  assert.equal(await readFile(file + '-old', 'utf8'), 'skip');
+});
+
+test('submodule gitlinks retain both object IDs and historical deletion is explicit', async (t) => {
+  const root = await fixture(t);
+  await writeFile(path.join(root, 'seed'), 'a');
+  await commit(root);
+  const a = (await git(root, 'rev-parse', 'HEAD')).trim();
+  const link = async (hash: string) => {
+    await git(root, 'update-index', '--add', '--cacheinfo', '160000,' + hash + ',link');
+  };
+  const msg = (d: Awaited<ReturnType<typeof getDiff>>) => {
+    assert.equal(d.type, 'message');
+    assert.equal(d.reason, 'submodule');
+    return d.message;
+  };
+  const repo = { path: root };
+  await link(a);
+  assert.match(msg(await getDiff(repo, 'staged:link')), /assente/);
+  await commitStaged(repo, 'add link');
+  const b = (await git(root, 'rev-parse', 'HEAD')).trim();
+  await link(b);
+  const status = msg(await getDiff(repo, 'staged:link'));
+  assert.ok(status.includes(a) && status.includes(b));
+  await commitStaged(repo, 'update link');
+  await git(root, 'update-index', '--force-remove', 'link');
+  await commitStaged(repo, 'delete link');
+  const [del, update, create] = (await getHistoryPage(repo)).commits;
+  for (const [item, first, last] of [
+    [del, b, 'assente'],
+    [update, a, b],
+    [create, 'assente', a],
+  ] as const) {
+    const summary = msg(await getCommitDiff(repo, item.hash, item.changes[0].key));
+    assert.ok(summary.includes('Prima: ' + first) && summary.includes('Dopo: ' + last));
+  }
 });

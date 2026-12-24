@@ -117,3 +117,55 @@ test('repository ordering persists without losing names or preferences, and reje
   );
   assert.deepEqual((await new SettingsStore(file).load()).repositories, store.get().repositories);
 });
+
+test('future versions and invalid paths remain byte-for-byte recoverable across retries', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'repopeek-bad-settings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'settings.json');
+  for (const entry of [
+    { version: 2 },
+    { repositories: [{ path: '/test\0bad' }] },
+    { preferences: { theme: 'unexpected' } },
+  ]) {
+    const raw = JSON.stringify({ version: 1, repositories: [], preferences: { theme: 'system' }, ...entry });
+    await writeFile(file, raw);
+    const store = new SettingsStore(file);
+    await store.load();
+    assert.match(store.warning!, /preservato/);
+    await assert.rejects(
+      store.update((s) => s),
+      /preservato/,
+    );
+    await assert.rejects(store.reorderRepositories([]), /preservato/);
+    assert.equal(await readFile(file, 'utf8'), raw);
+    assert.deepEqual(await readdir(root), ['settings.json']);
+  }
+});
+
+test('legacy duplicates keep the first position and the last name, blank fields disappear', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'repopeek-legacy-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'settings.json');
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      repositories: [
+        { path: '/a', name: 'old' },
+        { path: '/b', name: '' },
+        { path: '/a', name: 'new' },
+      ],
+      preferences: { theme: 'light', selectedRepository: '' },
+    }),
+  );
+  const store = new SettingsStore(file);
+  const normalized = {
+    version: 1,
+    repositories: [{ path: '/a', name: 'new' }, { path: '/b' }],
+    preferences: { theme: 'light', fileView: 'list' },
+  };
+  assert.deepEqual(await store.load(), normalized);
+  await store.update((s) => s);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), normalized);
+  assert.deepEqual(await new SettingsStore(file).load(), normalized);
+});

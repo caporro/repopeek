@@ -45,6 +45,9 @@ node --import tsx --test --test-concurrency=2 'tests/*.test.ts'
 cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --lib
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 npm run build:ui
+# Solo quando è presente src-tauri/tests/campaign.rs
+cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features test-driver --test campaign
+cargo test --manifest-path src-tauri/Cargo.toml --locked --features smoke,tauri/custom-protocol --test campaign
 node "$TOOLS/coverage.mjs" prepare "$D/ts"
 node "$TOOLS/coverage.mjs" node "$D/ts"
 node "$TOOLS/native-measure.mjs" "$D/native"
@@ -57,7 +60,7 @@ Dopo le esecuzioni aggregare con zsh. Confrontare l'elenco degli oggetti prodott
 ```zsh
 llvm-profdata merge -sparse "$D"/prof/*.profraw -o "$D/all.profdata"
 objects=()
-for bin in src-tauri/target/debug/deps/repopeek_core-*(.x) src-tauri/target/debug/{repopeek-test-driver,repopeek}; do
+for bin in src-tauri/target/debug/deps/repopeek_core-*(.x) src-tauri/target/debug/deps/campaign-*(N.x) src-tauri/target/debug/{repopeek-test-driver,repopeek}; do
   objects+=(-object "$bin")
 done
 llvm-cov export -format=lcov -instr-profile="$D/all.profdata" "${objects[@]}" > "$D/native.info"

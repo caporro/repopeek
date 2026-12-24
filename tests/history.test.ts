@@ -269,3 +269,47 @@ test('remote-only commit previews, full messages and cursor invalidation after r
   await assert.rejects(getHistoryPage({ path: root }, updated.nextCursor), /cronologia è cambiata/);
   assert.equal((await getCommitDiff({ path: root }, remote, entry.changes[0].key)).type, 'message');
 });
+
+test('M50 offset zero replays the same page while invalid cursors fail before Git traversal', async (t) => {
+  const root = await fixture(t);
+  const repo = { path: root };
+  for (let i = 0; i < 21; i++) await commit(root, 'step ' + i);
+  const first = await getHistoryPage(repo);
+  assert.ok(first.nextCursor);
+  const { revision } = first.nextCursor;
+  const replay = getHistoryPage(repo, { offset: 0, revision });
+  await assert.doesNotReject(replay);
+  assert.deepEqual(await replay, first);
+  for (const cursor of [
+    { offset: -1, revision },
+    { offset: 0, revision: 'g'.repeat(64) },
+    { offset: 0, revision: '1'.repeat(40) },
+    { offset: Number.MAX_SAFE_INTEGER + 1, revision },
+  ]) {
+    await assert.rejects(getHistoryPage(repo, cursor), /Pagina della cronologia non valida/);
+  }
+  assert.equal((await getHistoryPage(repo, first.nextCursor)).commits.length, 1);
+});
+
+test('history distinguishes binary content, a mode change, an inaccessible root and malformed numstat', async (t) => {
+  const root = await fixture(t);
+  const repo = { path: root };
+  await writeFile(path.join(root, 'blob'), Buffer.from([1, 0, 3]));
+  await writeFile(path.join(root, 'mode'), 'text');
+  await commit(root, 'add');
+  await chmod(path.join(root, 'mode'), 0o755);
+  await commit(root, 'chmod');
+  const [mode, initial] = (await getHistoryPage(repo)).commits;
+  const changed = await getCommitDiff(repo, mode.hash, mode.changes[0].key);
+  assert.equal(changed.type, 'text');
+  assert.match(changed.note!, /invariato/);
+  const binary = await getCommitDiff(repo, initial.hash, initial.changes.find((c) => c.path === 'blob')!.key);
+  assert.equal(binary.type, 'message');
+  assert.equal(binary.reason, 'binary');
+  const absent = await getOverview({ path: path.join(root, 'absent') });
+  assert.equal(absent.state, 'unavailable');
+  assert.equal(absent.deployment.state, 'unavailable');
+  assert.deepEqual(absent.commits, []);
+  for (const malformed of ['junk\0', '1\t2\0', '2\t1\t\0old\0\0'])
+    await assert.rejects(parseNumstat(Buffer.from(malformed)));
+});
