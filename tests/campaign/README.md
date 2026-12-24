@@ -68,3 +68,20 @@ node "$TOOLS/coverage.mjs" report "$D/ts" "$D/native.info" "$D/native/ui.json"
 ```
 
 Ogni riga dell'output riporta righe coperte, righe totali, rami coperti, rami totali. `metrics.json` nella cartella di misura contiene i singoli contatori. A fine lavoro rimuovere soltanto la propria directory temporanea e le proprie build di prova.
+
+## Percorso Playwright con Git reale
+
+Installare anche WebKit con `tests/campaign/node_modules/.bin/playwright install webkit` se necessario. Dalla shell isolata preparata sopra, dopo la build UI e quella del driver, eseguire
+
+```sh
+node --import tsx --test --test-concurrency=1 tests/campaign/e2e.mjs
+# Misura opzionale dopo coverage.mjs prepare e node
+(cd "$D/ts" && node_modules/.bin/vite build)
+RP_COVERAGE_DIR="$D/ts" node --import tsx --test --test-concurrency=1 tests/campaign/e2e.mjs
+```
+
+Aggiungere `"$D/ts"/ui-*.json` agli argomenti di `coverage.mjs report`. I contatori vengono salvati solo alla fine dei casi riusciti, incluse le viste precedenti a un reload. Per le ripetizioni usare una directory pulita o verificare che corrispondano tutti agli stessi casi.
+
+La pagina iniziale è quella di Vite, caricata da Playwright intercettando le richieste in memoria. I browser usano profili effimeri. Le risorse esterne sono bloccate. Il ponte Tauri di prova inoltra le operazioni al driver Rust, un processo per comando. Il selettore restituisce solo percorsi della fixture. Monitor, eventi desktop, credenziali e workflow sono simulati. I test su disco controllano il JSON, Git, l’indice, i file e i remoti locali. Le chiamate dirette al driver non attestano le autorizzazioni della finestra Tauri.
+
+`repro/rename.mjs` è una riproduzione separata del problema di attivazione del menu. Il test ordinario usa il clic DOM per raggiungere il modulo e verificare il salvataggio. Per riprodurre il problema con il puntatore usare `BROWSER=webkit node --import tsx --test tests/campaign/repro/rename.mjs` e ripetere con `BROWSER=chromium`. Vedere il rapporto sui problemi applicativi.
