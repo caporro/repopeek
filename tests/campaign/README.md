@@ -1,0 +1,67 @@
+# Prove locali di RepoPeek
+
+Eseguire dalla radice su macOS con Node 26, Git Apple, Rust 1.99 e i programmi llvm-cov e llvm-profdata della stessa toolchain in PATH. La [baseline](../../docs/testing/2026-12-24-baseline.md) fissa file, limiti, selettori e denominatori. Installare una volta `npm ci --ignore-scripts` e `npm ci --prefix tests/campaign --ignore-scripts`. Per il browser usare `tests/campaign/node_modules/.bin/playwright install chromium` se manca il browser della versione bloccata. Non occorre il profilo di un browser esistente.
+
+## Preparare la sessione
+
+Usare una shell dedicata. Conservare il percorso delle dipendenze prima di cambiare HOME. I comandi Git delle prove usano solo repository e remoti locali. Non eseguire operazioni reali con questa configurazione.
+
+```sh
+export D="$(mktemp -d)"
+mkdir "$D/home" "$D/prof" "$D/tmp"
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/Library/Caches/ms-playwright}"
+export HOME="$D/home" TMPDIR="$D/tmp" XDG_CONFIG_HOME="$D/home/.config"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_ALLOW_PROTOCOL=file
+export GIT_TERMINAL_PROMPT=0 TSX_DISABLE_CACHE=1 CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=2
+export RAYON_NUM_THREADS=2
+export TOOLS="$PWD/tests/campaign"
+```
+
+Per la base senza strumenti, impostare `TOOLS` al percorso assoluto di questa cartella in una seconda copia e usare la revisione della baseline come directory corrente. Usare directory nuove per ogni misura.
+
+## Controlli rapidi e mutazioni
+
+```sh
+./node_modules/.bin/tsc --noEmit
+node --import tsx --test tests/change-summary.test.ts tests/change-tree.test.ts
+node "$TOOLS/mutate.mjs" check
+node "$TOOLS/mutate.mjs" ts
+node "$TOOLS/mutate.mjs" rust
+```
+
+Prima di interpretare i mutanti verificare che la suite ordinaria passi sugli stessi sorgenti. `check` verifica univocità e assenza di sovrapposizioni delle 64 sostituzioni. Il runner crea una copia minima per esecuzione e compila una volta sola il driver di prova. Il selettore di processo attiva una sola modifica per volta. Per ripetizioni Rust si può indicare una cache **dedicata e vuota inizialmente** con `RP_MUT_CACHE="$TMPDIR/mutation-cache"`. Non riutilizzarla per il prodotto.
+
+Sono accreditati solo errori di asserzione con il marcatore di esecuzione della mutazione. Le eccezioni isolate restano inconcludenti e richiedono esame del TAP. Un errore di compilazione interrompe la misura. Il codice di uscita segnala anche prove inconcludenti o scadute. Il punteggio include i mutanti non coperti, i sopravvissuti, gli inconcludenti e i timeout. Nessuna esclusione automatica di equivalenti. Non pubblicare i log grezzi. Il campione è fisso, non esaustivo.
+
+## Regressione e copertura
+
+In una copia di prova pulita usare il wrapper solo per la misura. La variante branch del compilatore è sperimentale. Per ripetere una prova ordinaria omettere il wrapper e usare un target Cargo pulito. Questi comandi separano le due fasi di `npm test` per limitare i processi.
+
+```sh
+export RUSTC_WORKSPACE_WRAPPER="$TOOLS/rust-coverage.sh" LLVM_PROFILE_FILE="$D/prof/%8m.profraw"
+cargo build --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features test-driver --bin repopeek-test-driver
+node --import tsx --test --test-concurrency=2 'tests/*.test.ts'
+cargo test --manifest-path src-tauri/Cargo.toml --locked --no-default-features --lib
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+npm run build:ui
+node "$TOOLS/coverage.mjs" prepare "$D/ts"
+node "$TOOLS/coverage.mjs" node "$D/ts"
+node "$TOOLS/native-measure.mjs" "$D/native"
+```
+
+Lo smoke nativo richiede macOS con GUI. Il comando finale usa una copia temporanea, strumenta i sorgenti in Vite e aggiunge i contatori al rapporto dello smoke. Per un controllo indipendente eseguire `npm run test:smoke` senza strumentazione. Le sorgenti di rete e il Portachiavi sono disabilitati nella variante smoke. Non lanciare l'app ordinaria. Un fallimento rimane un fallimento anche se si può calcolare una copertura parziale.
+
+Dopo le esecuzioni aggregare con zsh. Confrontare l'elenco degli oggetti prodotti con le righe `Running` di Cargo. Escludere altri binari da compilazioni precedenti. In caso di timeout nativo senza rapporto, omettere solo l'argomento `ui.json`, conservare il binario nel denominatore e dichiarare la misura parziale. Per più rapporti UI aggiungerli come argomenti JSON separati.
+
+```zsh
+llvm-profdata merge -sparse "$D"/prof/*.profraw -o "$D/all.profdata"
+objects=()
+for bin in src-tauri/target/debug/deps/repopeek_core-*(.x) src-tauri/target/debug/{repopeek-test-driver,repopeek}; do
+  objects+=(-object "$bin")
+done
+llvm-cov export -format=lcov -instr-profile="$D/all.profdata" "${objects[@]}" > "$D/native.info"
+node "$TOOLS/coverage.mjs" report "$D/ts" "$D/native.info" "$D/native/ui.json"
+```
+
+Ogni riga dell'output riporta righe coperte, righe totali, rami coperti, rami totali. `metrics.json` nella cartella di misura contiene i singoli contatori. A fine lavoro rimuovere soltanto la propria directory temporanea e le proprie build di prova.
