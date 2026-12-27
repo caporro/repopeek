@@ -46,6 +46,12 @@ Usa profili, repository e remoti locali temporanei con dati sintetici. Rimuovi s
 - Per il monitor abbina [test TypeScript](tests/monitor.test.ts) e `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib`. Verifica separazione degli host, consenso e rifiuto, riuso e revoca dei token in sessione, cache senza segreti e Git disponibile anche con lettura lenta o fallita. Distingui esito Actions e versione osservata sul server.
 - `npm run build:ui` controlla i tipi e compila la UI. Su Mac con GUI `npm run test:smoke` verifica WKWebView e Git in una variante nativa con profilo temporaneo e monitor simulato. Verifica a parte selettore, scorciatoie e Dock. Conserva lo smoke nativo.
 
+## Scelta della versione (ADR-010)
+
+Confronta l’intero diff dall’ultima versione pubblicata del componente sulla stessa linea. Proponi e motiva `MAJOR.MINOR.PATCH` in base all’impatto maggiore, anche in `0.x`. Usa `PATCH` per correzioni e manutenzione compatibili, `MINOR` per funzionalità nuove e compatibili, `MAJOR` per incompatibilità o un passaggio di maturità concordato. Azzera le parti a destra del numero incrementato. La sola documentazione interna esclusa dal pacchetto non richiede un incremento.
+
+A ogni modifica dell’app incrementa la versione per la consegna. Per nuove funzioni usa `npm run package -- minor`, per incompatibilità `npm run package -- major`. Verifica il numero nel pacchetto prodotto.
+
 ## Firma e preparazione locale
 
 - [La firma](scripts/sign.ts) usa l’identità locale **RepoPeek Local Code Signing**. Se manca, `npm run signing:setup` la crea nel Portachiavi utente. Eseguilo solo se autorizzato e conserva la stessa identità tra le versioni. `npm run build` firma l’eseguibile senza produrre il bundle.
