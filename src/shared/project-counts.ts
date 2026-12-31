@@ -21,6 +21,7 @@ export type Baseline = {
   label: string;
   hash: string;
   count: number;
+  ignored: number;
   prod: boolean;
   line?: string;
   stale?: boolean;
@@ -29,6 +30,8 @@ export type Summary = {
   integration: IntegrationSummary;
   bases: Baseline[];
   other: number;
+  otherIgnored: number;
+  deploy: Map<string, { parents: string[]; line?: string; ignored: boolean }>;
   local: number;
   files: number;
   incomplete: boolean;
@@ -36,6 +39,29 @@ export type Summary = {
   trees: Record<string, Pending>;
   outgoing: string[];
 };
+
+// Save exactly the pending hashes the user reviewed. Moving a branch, a tag
+// or the production baseline must never extend an earlier exclusion.
+export function ignoredThrough(summary: Summary, hash: string): string[] {
+  const line = summary.deploy.get(hash)?.line;
+  const stack = [hash];
+  const visited = new Set<string>();
+  const ignored = new Set<string>();
+  while (stack.length) {
+    const current = stack.pop()!;
+    const commit = summary.deploy.get(current);
+    if (!commit || visited.has(current)) continue;
+    visited.add(current);
+    if (commit.line === line) ignored.add(current);
+    stack.push(...commit.parents);
+  }
+  for (const [sha, commit] of summary.deploy) if (commit.ignored) ignored.add(sha);
+  return [...ignored];
+}
+
+export function restoreLine(summary: Summary, line?: string) {
+  return [...summary.deploy].filter(([, c]) => c.ignored && c.line !== line).map(([hash]) => hash);
+}
 const heads = 'refs/heads/',
   remotes = 'refs/remotes/',
   tags = 'refs/tags/';
@@ -102,6 +128,7 @@ export function projectCounts(
   trees: Worktree[],
   production?: Production,
   targets?: string[],
+  ignoredHashes: string[] = [],
 ): Summary {
   const graph = new Map<string, string[]>();
   for (const row of data.topology.trim().split('\n')) {
@@ -133,6 +160,8 @@ export function projectCounts(
     integration: unmergedBranches(data, graph, remoteHistory, targets),
     bases: [],
     other: 0,
+    otherIgnored: 0,
+    deploy: new Map(),
     files: 0,
     local: local.size,
     trees: {},
@@ -167,7 +196,7 @@ export function projectCounts(
 
   const prod = production && !summary.unknownProd ? production : undefined;
   const versions = data.refs.filter(([ref, hash]) => ref.startsWith(tags) && graph.has(hash));
-  const base = (line?: string) => {
+  const base = (line?: string): Baseline | undefined => {
     const matches = ([ref]: string[]) => !line || ref.startsWith(tags + line + '.') || ref === tags + line;
     const tag = versions.find(matches);
     if (
@@ -180,10 +209,12 @@ export function projectCounts(
         label: prod.version || prod.sha.slice(0, 8),
         hash: prod.sha,
         count: 0,
+        ignored: 0,
         stale: prod.stale,
       };
     }
-    if (tag) return { line, prod: false, label: tag[0].slice(tags.length), hash: tag[1], count: 0 };
+    if (tag)
+      return { line, prod: false, label: tag[0].slice(tags.length), hash: tag[1], count: 0, ignored: 0 };
   };
   const split = data.githubRepo === 'caporro/service' ? ['v1.7', 'v2.0'] : [];
   for (const line of split) {
@@ -192,15 +223,26 @@ export function projectCounts(
   }
   if (summary.bases.length !== 2 || (prod && !summary.bases.some((b) => b.prod))) {
     const b = base();
-    summary.bases = b
-      ? [{ ...b, count: history([...working, ...tips(remotes)], history([b.hash])).size }]
-      : [];
+    summary.bases = b ? [b] : [];
+  }
+  if (!summary.bases.length) return summary;
+  const ignored = new Set(ignoredHashes);
+  const excluded = history(summary.bases.map((b) => b.hash));
+  function record(sha: string, parents: string[], baseline?: Baseline) {
+    const skip = ignored.has(sha);
+    summary.deploy.set(sha, { parents, line: baseline ? baseline.line : 'other', ignored: skip });
+    if (baseline) baseline[skip ? 'ignored' : 'count']++;
+    else if (skip) summary.otherIgnored++;
+    else summary.other++;
+  }
+  if (summary.bases.length === 1) {
+    for (const [sha, parents] of graph)
+      if (reachable.has(sha) && !excluded.has(sha)) record(sha, parents, summary.bases[0]);
     return summary;
   }
 
   // Seed each line from its release and explicit local/remote line tips.
   // Propagate lineage down to topics. Ambiguous histories stay separate.
-  const excluded = history(summary.bases.map((b) => b.hash));
   const masks = new Map<string, number>();
   summary.bases.forEach((b, i) => {
     const anchors = [b.hash];
@@ -219,8 +261,11 @@ export function projectCounts(
         if (inherited !== 3) mask |= inherited;
       }
     masks.set(sha, mask);
-    if (mask === 1 || mask === 2) summary.bases[mask - 1].count++;
-    else summary.other++;
+  }
+  for (const [sha, parents] of graph) {
+    if (excluded.has(sha) || !reachable.has(sha)) continue;
+    const mask = masks.get(sha);
+    record(sha, parents, mask === 1 || mask === 2 ? summary.bases[mask - 1] : undefined);
   }
   return summary;
 }

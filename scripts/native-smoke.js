@@ -1001,10 +1001,12 @@
         );
         if (CSS.supports('scrollbar-color', 'red blue')) {
           check(
-            'Barre di scorrimento scure nella sidebar e nel grafo',
-            [sidebar, node('.graph-scroll')].every(
-              (el) => getComputedStyle(el).scrollbarColor === 'rgb(89, 97, 111) rgb(17, 19, 24)',
-            ),
+            'Barre sottili e trasparenti fuori dalla zona del puntatore',
+            [sidebar, node('.graph-scroll')].every((el) => {
+              const style = getComputedStyle(el);
+              const thumb = el.matches(':hover') ? 'rgb(89, 97, 111)' : 'rgba(0, 0, 0, 0)';
+              return style.scrollbarWidth === 'thin' && style.scrollbarColor === thumb + ' rgba(0, 0, 0, 0)';
+            }),
           );
         }
       } finally {

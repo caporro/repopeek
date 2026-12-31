@@ -187,3 +187,38 @@
 .topic-targets label:hover {
   background: var(--hover);
 }
+.deploy-count {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  min-width: 22px;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0 3px;
+  height: 20px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.deploy-count s {
+  color: var(--muted);
+  font-size: 13px;
+}
+.deploy-count:hover {
+  background: #efad6122;
+}
+.deploy-list li {
+  align-items: center;
+  border-top: 1px solid var(--border);
+  min-height: 41px;
+}
+.deploy-list li span {
+  flex: 1;
+}
+.deploy-list li button {
+  flex: none;
+  color: var(--accent);
+}
+.deploy-list li small {
+  color: var(--muted);
+}

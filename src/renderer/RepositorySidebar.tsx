@@ -87,7 +87,9 @@ export function RepositorySidebar({
               ? 'unavailable'
               : pending
                 ? 'dirty'
-                : summary?.bases.some((b) => b.count) || summary?.other || summary?.local
+                : summary?.bases.some((b) => b.count) ||
+                    summary?.other ||
+                    summary?.outgoing.some((hash) => !summary.deploy.get(hash)?.ignored)
                   ? 'ahead'
                   : 'clean';
           return (
@@ -263,6 +265,9 @@ export function RepositorySidebar({
                     <ProjectState
                       summary={summary}
                       disabled={mutating}
+                      onDeploy={(line) =>
+                        onManage(repo.path, { type: 'deploy', name: displayName(repo) || repo.path, line })
+                      }
                       onUnmerged={() =>
                         onManage(repo.path, { type: 'unmerged', name: displayName(repo) || repo.path })
                       }

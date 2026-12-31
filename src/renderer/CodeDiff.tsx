@@ -69,6 +69,7 @@ export function CodeDiff({ result, file }: { result: DiffResult; file: string })
       fontSize: 12,
       lineHeight: 20,
       minimap: { enabled: false },
+      scrollbar: { verticalScrollbarSize: 6, horizontalScrollbarSize: 6 },
       scrollBeyondLastLine: false,
       padding: { top: 16, bottom: 16 },
       wordWrap: 'off',

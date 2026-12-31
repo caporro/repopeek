@@ -685,3 +685,71 @@ test('integration targets are reversible and squash preserves the source and its
   await button('Chiudi').click();
   await finish();
 });
+
+test('deploy exclusions persist, leave push visible, and can be reset from the sidebar', async (t) => {
+  const { page, button, git, capture, finish } = await fixture(
+    t,
+    'deploy-count',
+    async ({ service, work, git }) => {
+      git('tag', 'v1.0');
+      git('commit', '--allow-empty', '-m', 'Docs');
+      git('commit', '--allow-empty', '-m', 'More docs');
+      await service('add', [work]);
+    },
+    'webkit',
+  );
+  const count = page.locator('.deploy-count');
+  const name = page.locator('.repo-name');
+  await check(count.locator('strong')).toHaveText('2');
+  await count.click();
+  const docs = page.locator('.deploy-list li').filter({ hasText: 'More docs' });
+  await button('Ignora fino a qui', docs).click();
+  await check(count.locator('s')).toHaveText('2');
+  await check(name).toHaveClass(/clean/);
+  await check(page.locator('.project-outgoing')).toHaveText('↑2');
+  await capture();
+  git('commit', '--allow-empty', '-m', 'Product change');
+  await page.reload();
+  await check(count.locator('strong')).toHaveText('1');
+  await check(count.locator('s')).toHaveText('2');
+  await check(name).toHaveClass(/ahead/);
+  await page.locator('.graph-row[data-hash="' + git('rev-parse', 'HEAD') + '"]').click({ button: 'right' });
+  await button('Ignora fino a qui nel conteggio deploy').click();
+  await check(count.locator('s')).toHaveText('3');
+  await check(name).toHaveClass(/clean/);
+  await count.click();
+  await button('Ripristina conteggio').click();
+  await check(count.locator('strong')).toHaveText('3');
+  await check(count.locator('s')).toHaveCount(0);
+  assert.equal(git('rev-list', '--count', 'v1.0..HEAD'), '3');
+  assert.equal(git('status', '--porcelain'), '');
+  await finish();
+});
+
+test('scrollbars follow the pointer independently without resizing the panes', async (t) => {
+  const { page, finish } = await fixture(
+    t,
+    'scrollbars',
+    async ({ service, work }) => {
+      await service('add', [work]);
+    },
+    'webkit',
+  );
+  const sidebar = page.locator('.repository-sidebar');
+  const graph = page.locator('.graph-scroll');
+  await graph.waitFor();
+  await sidebar.evaluate((el) => (el.style.maxHeight = '45px'));
+  await graph.evaluate((el) => (el.style.maxHeight = '20px'));
+  const width = await sidebar.evaluate((el) => el.clientWidth);
+  await sidebar.hover();
+  await check(sidebar).toHaveCSS('scrollbar-width', 'thin');
+  const visible = 'rgb(89, 97, 111) rgba(0, 0, 0, 0)';
+  const hidden = 'rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)';
+  await check(sidebar).toHaveCSS('scrollbar-color', visible);
+  await check(graph).toHaveCSS('scrollbar-color', hidden);
+  await graph.hover();
+  await check(graph).toHaveCSS('scrollbar-color', visible);
+  await check(sidebar).toHaveCSS('scrollbar-color', hidden);
+  assert.equal(await sidebar.evaluate((el) => el.clientWidth), width);
+  await finish();
+});

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Checkout, Management, PushPlan, Worktree } from '../shared/types';
 import { WorktreePending } from './ProjectCounts';
 import { BranchPanel } from './BranchPanel';
-import type { Pending, Summary } from '../shared/project-counts';
+import { ignoredThrough, type Pending, type Summary } from '../shared/project-counts';
+import { DeployPanel } from './DeployPanel';
 import { Icon } from './ui';
 import { IgnoredFiles, useRemovalReview } from './IgnoredFiles';
 import { MergeForm } from './MergeForm';
@@ -11,6 +12,7 @@ import './Worktrees.css';
 
 export type Point = { hash: string; kind: 'remote' | 'branch' | 'tag' | 'commit'; name: string };
 export type Popup =
+  | { type: 'deploy'; name: string; line?: string }
   | { type: 'unmerged'; name: string }
   | { type: 'outgoing'; name: string }
   | { type: 'integrate'; point: Point; branches: string[]; compare: boolean }
@@ -106,6 +108,7 @@ interface Props {
   graph?: import('../shared/graph-view').GraphLookup['byHash'];
   project?: Summary | null;
   setTargets: (targets: string[]) => void;
+  saveIgnored: (hashes: string[]) => void;
   showGraph: () => void;
   mutate: (action: () => Promise<unknown>, refreshOnError?: boolean) => Promise<boolean>;
   popup: Popup;
@@ -166,7 +169,9 @@ export function WorktreeActions(props: Props) {
   return (
     <dialog
       className={
-        popup.type === 'unmerged' || popup.type === 'outgoing' ? 'tree-dialog outgoing-dialog' : 'tree-dialog'
+        popup.type === 'unmerged' || popup.type === 'outgoing' || popup.type === 'deploy'
+          ? 'tree-dialog outgoing-dialog'
+          : 'tree-dialog'
       }
       ref={dialog}
       onCancel={(e) => {
@@ -175,6 +180,9 @@ export function WorktreeActions(props: Props) {
       }}
       aria-labelledby="tree-title"
     >
+      {popup.type === 'deploy' && (
+        <DeployPanel {...props} name={popup.name} line={popup.line} close={close} />
+      )}
       {popup.type === 'unmerged' && <BranchPanel {...props} name={popup.name} close={close} />}
       {popup.type === 'outgoing' && <OutgoingPanel {...props} name={popup.name} close={close} />}
       {popup.type === 'integrate' && (
@@ -394,6 +402,8 @@ export function WorktreeActions(props: Props) {
 
 function PointMenu({
   popup,
+  project,
+  saveIgnored,
   trees,
   show,
   currentBranch,
@@ -502,6 +512,11 @@ function PointMenu({
           </button>
         )}
         <button onClick={() => copy(point.hash)}>Copia hash commit</button>
+        {project && project.deploy.get(point.hash)?.ignored === false && (
+          <button disabled={disabled} onClick={() => saveIgnored(ignoredThrough(project, point.hash))}>
+            Ignora fino a qui nel conteggio deploy
+          </button>
+        )}
       </div>
     </div>
   );

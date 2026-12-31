@@ -13,19 +13,21 @@ import { Icon } from './ui';
 import './ProjectCounts.css';
 
 const targetsKey = (path: string) => 'repopeek.integrationTargets.' + path;
-function readTargets(path: string): string[] | undefined {
+const ignoredKey = (path: string) => 'repopeek.ignoredDeployCommits.' + path;
+function readList(key: string): string[] | undefined {
   try {
-    const value = JSON.parse(localStorage.getItem(targetsKey(path)) || 'null');
+    const value = JSON.parse(localStorage.getItem(key) || 'null');
     if (Array.isArray(value) && value.every((item) => typeof item === 'string')) return value;
   } catch {
-    /* Use the default targets when storage is unavailable. */
+    /* Use defaults when storage is unavailable. */
   }
 }
 
 // Each loaded inventory has a single cached result. Refreshing another project
 // or repainting a server indicator must not walk its commit graph again.
 function counter(record: Inventory, trees: Worktree[], path: string, revision: string) {
-  const saved = readTargets(path);
+  const saved = readList(targetsKey(path));
+  const excluded = readList(ignoredKey(path));
   let previous: { key: string; value: Summary } | undefined;
   return {
     record,
@@ -33,10 +35,10 @@ function counter(record: Inventory, trees: Worktree[], path: string, revision: s
     get summary() {
       return previous?.value;
     },
-    read(files: Inventory['files'], production?: Production, targets = saved) {
-      const key = JSON.stringify([files, production, targets]);
+    read(files: Inventory['files'], production?: Production, targets = saved, ignored = excluded) {
+      const key = JSON.stringify([files, production, targets, ignored]);
       if (previous?.key === key) return previous.value;
-      const value = projectCounts({ ...record, files }, trees, production, targets);
+      const value = projectCounts({ ...record, files }, trees, production, targets, ignored);
       previous = { key, value };
       return value;
     },
@@ -48,10 +50,10 @@ export function useProjectCounts(state?: AppState) {
     wn5 = useSnapshot(machines.wn5);
   const [data, setData] = useState<Record<string, ReturnType<typeof counter> | null>>({});
   const [preferences, setPreferences] = useState<Record<string, string[]>>({});
-  function setTargets(path: string, targets: string[]) {
-    if (targets.length) localStorage.setItem(targetsKey(path), JSON.stringify(targets));
-    else localStorage.removeItem(targetsKey(path));
-    setPreferences((prev) => ({ ...prev, [path]: targets }));
+  function save(key: string, values: string[]) {
+    if (values.length) localStorage.setItem(key, JSON.stringify(values));
+    else localStorage.removeItem(key);
+    setPreferences((prev) => ({ ...prev, [key]: values }));
   }
   const revision = state?.refreshedAt;
   useEffect(() => {
@@ -114,12 +116,18 @@ export function useProjectCounts(state?: AppState) {
             version: prod.container.version,
             stale: !!prod.error || !isFresh(prod.received),
           },
-          preferences[path],
+          preferences[targetsKey(path)],
+          preferences[ignoredKey(path)],
         );
       }
     return { counts: result, sidebarCounts: { ...previous, ...result } };
   }, [data, state, wn4, wn5, fresh4, fresh5, preferences]);
-  return { counts, sidebarCounts, setTargets };
+  return {
+    counts,
+    sidebarCounts,
+    setTargets: (path: string, targets: string[]) => save(targetsKey(path), targets),
+    setIgnored: (path: string, hashes: string[]) => save(ignoredKey(path), hashes),
+  };
 }
 
 export function WorktreePending({ pending: p }: { pending?: Pending }) {
@@ -157,17 +165,36 @@ export function WorktreePending({ pending: p }: { pending?: Pending }) {
 
 export function ProjectState({
   summary: s,
+  onDeploy,
   onOutgoing,
   onUnmerged,
   disabled,
 }: {
   summary?: Summary | null;
+  onDeploy: (line?: string) => void;
   onOutgoing: () => void;
   onUnmerged: () => void;
   disabled: boolean;
 }) {
   if (!s) return <div className="project-empty">{s === null ? 'Conteggi non disponibili' : 'Calcolo…'}</div>;
   const { ready, groups, targets, total } = s.integration;
+  const deployCount = (count: number, ignored: number, label: string, line?: string) => {
+    if (!count && !ignored) return <strong className="aligned">✓</strong>;
+    const hint = `Conteggio deploy · ${label} · ${count} da valutare · ${ignored} ignorati`;
+    return (
+      <button
+        className="deploy-count"
+        title={hint + ' · Gestisci commit'}
+        aria-label={hint}
+        aria-haspopup="dialog"
+        disabled={disabled}
+        onClick={() => onDeploy(line)}
+      >
+        {ignored > 0 && <s>{ignored}</s>}
+        {count > 0 && <strong>{count}</strong>}
+      </button>
+    );
+  };
   const branchTitle = ready
     ? groups.length + ' branch da integrare · ' + total + ' commit distinti fuori da ' + targets.join(' e ')
     : 'Scegli i branch di destinazione';
@@ -191,7 +218,11 @@ export function ProjectState({
             title={[
               (b.prod ? 'Produzione' : 'Ultimo tag') + ' · ' + b.label,
               b.hash,
-              b.count + ' commit distinti fuori da questa versione',
+              b.count +
+                b.ignored +
+                ' commit fuori versione · ' +
+                b.ignored +
+                ' ignorati nel conteggio deploy',
               b.stale && 'Ultimo rilevamento da aggiornare',
             ]
               .filter(Boolean)
@@ -203,16 +234,16 @@ export function ProjectState({
               {b.label}
               {b.stale ? ' *' : ''}
             </span>
-            <strong className={b.count ? '' : 'aligned'}>{b.count || '✓'}</strong>
+            {deployCount(b.count, b.ignored, b.label, b.line)}
           </div>
         ))}
-        {!!s.other && (
+        {!!(s.other || s.otherIgnored) && (
           <div
             className="project-base"
             title="Commit fuori dalle versioni di riferimento senza una linea univoca"
           >
             <span>Altre linee</span>
-            <strong>{s.other}</strong>
+            {deployCount(s.other, s.otherIgnored, 'Altre linee', 'other')}
           </div>
         )}
         {!s.bases.length && <span className="release-empty">Nessun tag</span>}

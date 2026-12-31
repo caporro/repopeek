@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { outgoingGroups, projectCounts, type Inventory } from '../src/shared/project-counts';
+import {
+  ignoredThrough,
+  restoreLine,
+  outgoingGroups,
+  projectCounts,
+  type Inventory,
+} from '../src/shared/project-counts';
 import type { Worktree } from '../src/shared/types';
 
 const tree = (path: string, head: string, branch: string | null = path): Worktree => ({
@@ -104,6 +110,7 @@ test('divergent upstream and merge parents have distinct counts, tags alone do n
     { sha: 'prod' },
   );
   assert.equal(s.bases[0].count, 4);
+  assert.deepEqual(new Set(ignoredThrough(s, 'merge')), new Set(['merge', 'audit', 'tests', 'feature']));
   assert.equal(s.trees.topic.ahead, 1);
   assert.equal(s.trees.topic.behind, 1);
   assert.equal(s.trees.all.ahead, 4);
@@ -136,6 +143,8 @@ test('WorkLume separates production, latest other-line tag, unrelated forks and 
     ],
   );
   assert.equal(s.other, 2);
+  assert.deepEqual(ignoredThrough(s, 'mixed'), ['mixed']);
+  assert.deepEqual(ignoredThrough(s, 'x'), ['x']);
 });
 
 test('zero files are known, equal tips have exact zero divergence and unavailable trees are excluded', () => {
@@ -163,4 +172,35 @@ test('a detached checkout owns its commits, and a snapshot with orphans has to b
     () => outgoingGroups({ trees: [], refs: [], commits: [['orphan', [], 'lost tip']] }),
     /Aggiorna/,
   );
+});
+
+test('ignoring through a commit follows ancestry, leaves Git counts intact and never hides new work', () => {
+  const prod = { sha: 'prod' };
+  const initial = projectCounts(data, trees, prod);
+  const ignored = ignoredThrough(initial, 'tests');
+  assert.deepEqual(new Set(ignored), new Set(['feature', 'tests']));
+  const result = projectCounts(data, trees, prod, undefined, ignored);
+  assert.deepEqual(restoreLine(result), []);
+  assert.deepEqual(new Set(ignoredThrough(result, 'audit')), new Set(['feature', 'tests', 'audit']));
+  assert.equal(result.bases[0].count, 1);
+  assert.equal(result.bases[0].ignored, 2);
+  assert.equal(result.bases[0].hash, 'prod');
+  assert.deepEqual(result.outgoing, initial.outgoing);
+  assert.deepEqual(result.integration, initial.integration);
+  assert.deepEqual(result.trees, initial.trees);
+  assert.equal(result.files, initial.files);
+  const next = projectCounts(
+    {
+      ...data,
+      topology: 'new tests\n' + data.topology,
+      refs: [...data.refs, ['refs/heads/next', 'new', '']],
+    },
+    trees,
+    prod,
+    undefined,
+    ignored,
+  );
+  assert.equal(next.bases[0].count, 2);
+  assert.equal(projectCounts(data, trees, { sha: 'tests' }, undefined, ignored).bases[0].ignored, 0);
+  assert.equal(projectCounts(data, trees, prod, undefined, ['gone']).bases[0].count, 3);
 });

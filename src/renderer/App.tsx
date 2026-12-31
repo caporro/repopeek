@@ -613,7 +613,7 @@ export function App() {
       setError(errorMessage(e));
     }
   };
-  const { counts, sidebarCounts, setTargets } = useProjectCounts(state);
+  const { counts, sidebarCounts, setTargets, setIgnored } = useProjectCounts(state);
   const [integrationRoot, setIntegrationRoot] = useState<string>();
   const dirtyCount = rootStatuses.filter(
     (s) => counts[s.repository.path]?.files || s.state === 'dirty',
@@ -698,7 +698,10 @@ export function App() {
             selectedRoot={currentRoot}
             onOpen={(root, path) => void openTree(root, path)}
             onManage={(root, action) => {
-              if ((action.type === 'outgoing' || action.type === 'unmerged') && root !== currentRoot)
+              if (
+                (action.type === 'outgoing' || action.type === 'unmerged' || action.type === 'deploy') &&
+                root !== currentRoot
+              )
                 void openTree(root, tabs.restore(root, state.worktrees[root]), 'restore', action);
               else showPopup(action, root);
             }}
@@ -877,6 +880,14 @@ export function App() {
           project={counts[popup.root]}
           graph={activeGraph && activeGraph.path === currentPath ? activeGraph.byHash : undefined}
           setTargets={(targets) => setTargets(popup.root, targets)}
+          saveIgnored={(hashes) => {
+            try {
+              setIgnored(popup.root, hashes);
+            } catch {
+              setError('Impossibile salvare le esclusioni sul Mac. Conteggio deploy invariato.');
+            }
+            showPopup();
+          }}
           showGraph={() => {
             setDetail(undefined);
             setIntegrationRoot(popup.root);
